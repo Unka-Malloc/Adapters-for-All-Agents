@@ -988,9 +988,13 @@ impl RpcState {
                         "agent_turn_failed"
                     };
                     return Err(if served {
-                        AdapterError::uncertain(code, "session/prompt").with_detail(failure)
+                        AdapterError::uncertain(code, "session/prompt")
+                            .with_refusal(&failure)
+                            .with_detail(failure)
                     } else {
-                        AdapterError::retryable(code, "session/prompt").with_detail(failure)
+                        AdapterError::retryable(code, "session/prompt")
+                            .with_refusal(&failure)
+                            .with_detail(failure)
                     });
                 }
                 return Ok(TurnOutcome {
@@ -1223,9 +1227,13 @@ fn call_failure(failure: CallFailure, served: bool) -> AdapterError {
         CallFailure::Remote(error) if crate::error::quota_or_capacity_refusal(&error.message) => {
             let detail = format!("{} ({})", error.message, error.code);
             if served {
-                AdapterError::uncertain("agent_quota_exhausted", "rpc/call").with_detail(detail)
+                AdapterError::uncertain("agent_quota_exhausted", "rpc/call")
+                    .with_refusal(&error.message)
+                    .with_detail(detail)
             } else {
-                AdapterError::retryable("agent_quota_exhausted", "rpc/call").with_detail(detail)
+                AdapterError::retryable("agent_quota_exhausted", "rpc/call")
+                    .with_refusal(&error.message)
+                    .with_detail(detail)
             }
         }
         CallFailure::Remote(error) if crate::error::session_not_found_refusal(&error.message) => {
@@ -1233,6 +1241,7 @@ fn call_failure(failure: CallFailure, served: bool) -> AdapterError {
                 .with_detail(format!("{} ({})", error.message, error.code))
         }
         CallFailure::Remote(error) => AdapterError::permanent("agent_remote_error", "rpc/call")
+            .with_refusal(&error.message)
             .with_detail(format!("{} ({})", error.message, error.code)),
         CallFailure::Transport(reason) => {
             AdapterError::uncertain("agent_transport_failed", "rpc/call").with_detail(reason)

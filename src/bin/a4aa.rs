@@ -14,7 +14,10 @@
 //!
 //! Errors carry `{code, stage, retryable, uncertainEffect}` in `data` so
 //! hosts distinguish recovery-required transport failures from permanent
-//! configuration errors without parsing message text.
+//! configuration errors without parsing message text. A classified refusal
+//! additionally carries `failureClass` (`quota_exhausted`, `rate_limited`,
+//! `model_overloaded` or `auth_expired`) and, when the provider printed
+//! one, `retryAfterMs`.
 //!
 //! During a prompt the server streams `session/event` notifications
 //! `{sessionId, event}` and may call `permission/request` (client→answer
@@ -233,17 +236,25 @@ impl RpcDelegate for SidecarDelegate {
 
 /// The sidecar-visible form of a typed `AdapterError`: the host reads
 /// `data.code`/`data.stage` to decide recovery policy instead of parsing
-/// message text.
+/// message text. A structured refusal adds `failureClass` and, when known,
+/// `retryAfterMs`; the original fields stay present for older hosts.
 fn adapter_error(error: &AdapterError) -> RpcErrorObject {
+    let mut data = json!({
+        "code": error.code,
+        "stage": error.stage,
+        "retryable": error.retryable,
+        "uncertainEffect": error.uncertain_effect,
+    });
+    if let Some(failure_class) = error.failure_class {
+        data["failureClass"] = json!(failure_class.as_str());
+    }
+    if let Some(retry_after_ms) = error.retry_after_ms {
+        data["retryAfterMs"] = json!(retry_after_ms);
+    }
     RpcErrorObject {
         code: -32603,
         message: error.to_string(),
-        data: Some(json!({
-            "code": error.code,
-            "stage": error.stage,
-            "retryable": error.retryable,
-            "uncertainEffect": error.uncertain_effect,
-        })),
+        data: Some(data),
     }
 }
 
@@ -1303,5 +1314,50 @@ mod tests {
             &a4aa::EnvPolicy::InheritAll { set },
             true
         ));
+    }
+
+    #[test]
+    fn adapter_error_wire_data_carries_the_structured_refusal_fields() {
+        let error = a4aa::AdapterError::retryable("agent_quota_exhausted", "session/prompt")
+            .with_detail("rate limit reached")
+            .with_failure_class(a4aa::FailureClass::RateLimited)
+            .with_retry_after_ms(5_000);
+        let rpc = adapter_error(&error);
+        assert_eq!(rpc.code, -32603);
+        assert_eq!(rpc.message, error.to_string());
+        let data = rpc.data.expect("typed error data");
+        assert_eq!(data["code"], json!("agent_quota_exhausted"));
+        assert_eq!(data["stage"], json!("session/prompt"));
+        assert_eq!(data["retryable"], json!(true));
+        assert_eq!(data["uncertainEffect"], json!(false));
+        assert_eq!(data["failureClass"], json!("rate_limited"));
+        assert_eq!(data["retryAfterMs"], json!(5_000));
+    }
+
+    #[test]
+    fn adapter_error_wire_data_omits_absent_structured_fields() {
+        let error = a4aa::AdapterError::permanent("agent_protocol_failed", "session/open");
+        let rpc = adapter_error(&error);
+        let data = rpc.data.expect("typed error data");
+        assert_eq!(data["code"], json!("agent_protocol_failed"));
+        assert_eq!(data["retryable"], json!(false));
+        assert_eq!(data["uncertainEffect"], json!(false));
+        assert!(data.get("failureClass").is_none());
+        assert!(data.get("retryAfterMs").is_none());
+    }
+
+    #[test]
+    fn all_four_failure_classes_serialize_to_wire_spellings() {
+        for (class, expected) in [
+            (a4aa::FailureClass::QuotaExhausted, "quota_exhausted"),
+            (a4aa::FailureClass::RateLimited, "rate_limited"),
+            (a4aa::FailureClass::ModelOverloaded, "model_overloaded"),
+            (a4aa::FailureClass::AuthExpired, "auth_expired"),
+        ] {
+            let error = a4aa::AdapterError::retryable("agent_quota_exhausted", "session/prompt")
+                .with_failure_class(class);
+            let data = adapter_error(&error).data.expect("typed error data");
+            assert_eq!(data["failureClass"], json!(expected));
+        }
     }
 }

@@ -738,9 +738,11 @@ impl CliLane {
                 return Err(
                     if state.result_text.is_some() || !state.output.trim().is_empty() {
                         AdapterError::uncertain("agent_quota_exhausted", "cli/turn")
+                            .with_refusal(&haystack)
                             .with_detail(detail.to_string())
                     } else {
                         AdapterError::retryable("agent_quota_exhausted", "cli/turn")
+                            .with_refusal(&haystack)
                             .with_detail(detail.to_string())
                     },
                 );

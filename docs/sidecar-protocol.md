@@ -54,7 +54,10 @@ and permission preset. A lane rejects unsupported selectors before starting
 work. ACP choices are negotiated with the agent; `agentInfo` and `sessionState`
 contain the returned agent metadata and configuration, or `null` for other
 lanes. Typed adapter errors appear in the JSON-RPC error's `data` object as
-`code`, `stage`, `retryable`, and `uncertainEffect`.
+`code`, `stage`, `retryable`, and `uncertainEffect`. A classified refusal
+also carries `failureClass` (`quota_exhausted`, `rate_limited`,
+`model_overloaded` or `auth_expired`) and, when the provider printed a
+retry delay, `retryAfterMs`; both keys are omitted when absent.
 
 ## Traffic (sidecar → host)
 

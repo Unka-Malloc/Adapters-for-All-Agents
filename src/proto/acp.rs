@@ -35,7 +35,7 @@ use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
 use crate::bounds;
 use crate::env::SecretResolver;
-use crate::error::AdapterError;
+use crate::error::{AdapterError, FailureClass};
 use crate::model::{
     AgentEvent, AgentInfo, Capabilities, CommandSpec, SelectorPhase, SelectorSupport,
     SelectorSupportSet, SessionConfig, SessionRequest, TokenUsage, TurnOutcome, TurnRequest,
@@ -1513,24 +1513,31 @@ fn protocol_failure(
     // provider answered "no" without running the request, so another
     // candidate may safely replay it. A refusal after streamed work cannot
     // prove nothing billable ran, so it stays uncertain-effect.
-    if crate::error::quota_or_capacity_refusal(&error.to_string()) {
+    let text = error.to_string();
+    if crate::error::quota_or_capacity_refusal(&text) {
         return if served {
-            AdapterError::uncertain("agent_quota_exhausted", stage).with_detail(error.to_string())
+            AdapterError::uncertain("agent_quota_exhausted", stage)
         } else {
-            AdapterError::retryable("agent_quota_exhausted", stage).with_detail(error.to_string())
-        };
+            AdapterError::retryable("agent_quota_exhausted", stage)
+        }
+        .with_refusal(&text)
+        .with_detail(text);
     }
     // A stale session binding refused at establishment is definitive —
     // the named session is gone from the agent's store and the remedy is
     // a fresh open, not another candidate carrying the same address.
-    if crate::error::session_not_found_refusal(&error.to_string()) {
-        return AdapterError::permanent("agent_session_not_found", stage)
-            .with_detail(error.to_string());
+    if crate::error::session_not_found_refusal(&text) {
+        return AdapterError::permanent("agent_session_not_found", stage).with_detail(text);
     }
     if error.code == agent_client_protocol::ErrorCode::AuthRequired {
-        AdapterError::retryable("agent_auth_required", stage).with_detail(error.to_string())
+        AdapterError::retryable("agent_auth_required", stage)
+            .with_refusal(&text)
+            .with_failure_class(FailureClass::AuthExpired)
+            .with_detail(text)
     } else {
-        AdapterError::uncertain("agent_protocol_failed", stage).with_detail(error.to_string())
+        AdapterError::uncertain("agent_protocol_failed", stage)
+            .with_refusal(&text)
+            .with_detail(text)
     }
 }
 

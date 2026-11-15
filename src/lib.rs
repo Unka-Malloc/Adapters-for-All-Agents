@@ -76,7 +76,7 @@ pub use dialect::{
 };
 pub use discovery::{DenySpec, HistoryScanRoot, HostRoots, ScanManifest};
 pub use env::{EnvPolicy, EnvSource, EnvValue, NoSecrets, SecretResolver};
-pub use error::{AdapterError, Result};
+pub use error::{classify_refusal, AdapterError, FailureClass, Result};
 pub use hostenv::ShellEnvironmentStatus;
 pub use mechanisms::{
     AdaptationPlan, Artifact, ArtifactScope, CommandDecl, HookDecl, HookEvent, HookIntent,

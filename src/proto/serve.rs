@@ -38,7 +38,7 @@ use tokio::sync::{mpsc, Mutex};
 
 use crate::bounds;
 use crate::env::SecretResolver;
-use crate::error::AdapterError;
+use crate::error::{AdapterError, FailureClass};
 use crate::model::{AgentEvent, CommandSpec, SessionRequest, TokenUsage, TurnOutcome, TurnRequest};
 use crate::observe::{Direction, SharedObserver};
 use crate::supervision::SupervisedChild;
@@ -170,10 +170,15 @@ fn parse_response(raw: &[u8]) -> Result<Value, AdapterError> {
         // lane error does: custody may fail over, but the effect stays
         // uncertain.
         if crate::error::quota_or_capacity_refusal(&text) || status == 429 {
-            return Err(
-                AdapterError::uncertain("agent_quota_exhausted", "session/transport")
-                    .with_detail(detail),
-            );
+            let mut failure = AdapterError::uncertain("agent_quota_exhausted", "session/transport")
+                .with_refusal(&text)
+                .with_detail(detail);
+            // A bare 429 need not carry classifiable body wording; the
+            // status itself names the rate limit.
+            if failure.failure_class.is_none() {
+                failure.failure_class = Some(FailureClass::RateLimited);
+            }
+            return Err(failure);
         }
         if crate::error::session_not_found_refusal(&text) {
             return Err(
@@ -183,6 +188,7 @@ fn parse_response(raw: &[u8]) -> Result<Value, AdapterError> {
         }
         return Err(
             AdapterError::permanent("agent_protocol_failed", "session/transport")
+                .with_refusal(&text)
                 .with_detail(detail),
         );
     }
@@ -745,13 +751,23 @@ fn turn_failure(record: IdleRecord, served: bool) -> AdapterError {
         (None, None) => "turn failed".to_owned(),
     };
     if is_quota_refusal(record.error_type.as_deref(), &detail) {
-        return if served {
-            AdapterError::uncertain("agent_quota_exhausted", "session/prompt").with_detail(detail)
+        let mut failure = if served {
+            AdapterError::uncertain("agent_quota_exhausted", "session/prompt")
         } else {
-            AdapterError::retryable("agent_quota_exhausted", "session/prompt").with_detail(detail)
-        };
+            AdapterError::retryable("agent_quota_exhausted", "session/prompt")
+        }
+        .with_refusal(&detail)
+        .with_detail(detail);
+        // OpenCode's typed `provider.quota` is authoritative even when its
+        // message wording is not one the text matcher knows.
+        if failure.failure_class.is_none() {
+            failure.failure_class = Some(FailureClass::QuotaExhausted);
+        }
+        return failure;
     }
-    AdapterError::permanent("agent_protocol_failed", "session/prompt").with_detail(detail)
+    AdapterError::permanent("agent_protocol_failed", "session/prompt")
+        .with_refusal(&detail)
+        .with_detail(detail)
 }
 
 /// The terminal `idle` record covering this turn, if it has arrived yet.
