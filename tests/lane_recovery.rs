@@ -6,8 +6,8 @@ mod test_settings;
 
 use a4aa::observe::Direction;
 use a4aa::{
-    Adapter, CliLaneSpec, CommandSpec, EnvPolicy, LaneSpec, PromptChannel, SessionRequest,
-    StreamMode, TurnRequest,
+    Adapter, CliLaneSpec, CommandSpec, EnvPolicy, FailureClass, LaneSpec, PromptChannel,
+    SessionRequest, StreamMode, TurnRequest,
 };
 use std::sync::Arc;
 use tokio::sync::{mpsc, Notify};
@@ -239,6 +239,7 @@ for line in sys.stdin:
         .await
         .expect_err("the stream-reported refusal must fail the turn");
     assert_eq!(error.code, "agent_quota_exhausted");
+    assert_eq!(error.failure_class, Some(FailureClass::ModelOverloaded));
     assert!(error.retryable);
     assert!(
         !error.uncertain_effect,

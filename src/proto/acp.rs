@@ -1501,12 +1501,12 @@ fn protocol_failure(
     error: agent_client_protocol::Error,
     served: bool,
 ) -> AdapterError {
-    // Quota, capacity and model-availability refusals are classified from
-    // the refusal itself before the JSON-RPC code is considered. ACP uses
-    // `AuthRequired` (-32000) for credential failures, but OpenCode emits
-    // its exhausted free-usage refusal as `InternalError` (-32603); keying
-    // on the code alone would leave that incident classified as a generic
-    // protocol failure.
+    // Every structured refusal is classified from the refusal text before
+    // the JSON-RPC code is considered, through the same constructor the
+    // other lanes use. ACP uses `AuthRequired` (-32000) for credential
+    // failures, but OpenCode emits its exhausted free-usage refusal as
+    // `InternalError` (-32603); keying on the code alone would leave that
+    // incident classified as a generic protocol failure.
     //
     // `served` carries the turn's own evidence: an explicit refusal that
     // arrives before any session/update is an admission rejection — the
@@ -1514,14 +1514,14 @@ fn protocol_failure(
     // candidate may safely replay it. A refusal after streamed work cannot
     // prove nothing billable ran, so it stays uncertain-effect.
     let text = error.to_string();
-    if crate::error::quota_or_capacity_refusal(&text) {
-        return if served {
-            AdapterError::uncertain("agent_quota_exhausted", stage)
-        } else {
-            AdapterError::retryable("agent_quota_exhausted", stage)
-        }
-        .with_refusal(&text)
-        .with_detail(text);
+    if let Some(failure) = crate::error::refusal_failure(
+        &text,
+        stage,
+        "agent_quota_exhausted",
+        "agent_auth_required",
+        served,
+    ) {
+        return failure.with_detail(text);
     }
     // A stale session binding refused at establishment is definitive —
     // the named session is gone from the agent's store and the remedy is
@@ -1529,9 +1529,13 @@ fn protocol_failure(
     if crate::error::session_not_found_refusal(&text) {
         return AdapterError::permanent("agent_session_not_found", stage).with_detail(text);
     }
+    // A bare `AuthRequired` need not print credential wording; the code
+    // itself names the class. The text classifier already ran above and
+    // returned no class, so forcing `AuthExpired` here is the only source
+    // of the class — `with_refusal` would be a no-op and must not be relied
+    // on.
     if error.code == agent_client_protocol::ErrorCode::AuthRequired {
         AdapterError::retryable("agent_auth_required", stage)
-            .with_refusal(&text)
             .with_failure_class(FailureClass::AuthExpired)
             .with_detail(text)
     } else {
@@ -1690,6 +1694,7 @@ mod protocol_failure_tests {
         // ran, so custody may replay the request on the next candidate.
         let mapped = protocol_failure("session/prompt", error, false);
         assert_eq!(mapped.code, "agent_quota_exhausted");
+        assert_eq!(mapped.failure_class, Some(FailureClass::RateLimited));
         assert!(mapped.retryable);
         assert!(!mapped.uncertain_effect);
     }
@@ -1702,18 +1707,58 @@ mod protocol_failure_tests {
         // prove nothing billable ran — replaying it could double-charge.
         let mapped = protocol_failure("session/prompt", error, true);
         assert_eq!(mapped.code, "agent_quota_exhausted");
+        assert_eq!(mapped.failure_class, Some(FailureClass::RateLimited));
         assert!(mapped.retryable);
         assert!(mapped.uncertain_effect);
     }
 
     #[test]
     fn credential_auth_required_stays_auth() {
+        // `Error::auth_required()` carries the message "Authentication
+        // required", which the text classifier already matches. Use text
+        // that names no class so this exercises the code-only fallback: the
+        // protocol's `AuthRequired` (-32000) code must force `AuthExpired`
+        // even when `with_refusal` finds nothing to classify.
         let mapped = protocol_failure(
             "session/prompt",
-            agent_client_protocol::Error::auth_required(),
+            agent_client_protocol::Error::new(
+                i32::from(agent_client_protocol::ErrorCode::AuthRequired),
+                "request rejected",
+            ),
             false,
         );
         assert_eq!(mapped.code, "agent_auth_required");
+        assert_eq!(
+            mapped.failure_class,
+            Some(FailureClass::AuthExpired),
+            "the AuthRequired code must force the class on unclassified text"
+        );
+        assert_eq!(mapped.retry_after_ms, None);
+    }
+
+    #[test]
+    fn auth_wording_on_a_non_auth_code_is_still_auth_expired() {
+        let mapped = protocol_failure(
+            "session/prompt",
+            agent_client_protocol::Error::new(-32603, "invalid api key"),
+            false,
+        );
+        assert_eq!(mapped.code, "agent_auth_required");
+        assert_eq!(mapped.failure_class, Some(FailureClass::AuthExpired));
+        assert!(mapped.retryable);
+        assert!(!mapped.uncertain_effect);
+    }
+
+    #[test]
+    fn retry_delay_is_carried_from_the_acp_refusal_text() {
+        let mapped = protocol_failure(
+            "session/prompt",
+            agent_client_protocol::Error::new(-32000, "429 Too Many Requests; retry-after: 30"),
+            false,
+        );
+        assert_eq!(mapped.code, "agent_quota_exhausted");
+        assert_eq!(mapped.failure_class, Some(FailureClass::RateLimited));
+        assert_eq!(mapped.retry_after_ms, Some(30_000));
     }
 
     /// Recorded OpenCode refusal: a sanitized excerpt of the server's ACP
@@ -1741,6 +1786,7 @@ mod protocol_failure_tests {
         }));
         let mapped = protocol_failure("session/prompt", error, false);
         assert_eq!(mapped.code, "agent_quota_exhausted");
+        assert_eq!(mapped.failure_class, Some(FailureClass::QuotaExhausted));
         assert!(mapped.retryable);
         assert!(
             !mapped.uncertain_effect,

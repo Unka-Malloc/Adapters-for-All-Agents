@@ -87,9 +87,12 @@ pub const AGENT: AgentCard = AgentCard {
         open_args: &[],
         binding_file_env: None,
         binding_receipt_shape: BindingReceiptShape::SessionId,
+        // `{"type":"result", …}` is the final record; its `finalText` member
+        // is the agent's reply. Without this path the outcome falls back to
+        // the concatenated raw `--output-format json` lines.
         result_selector: Some("result"),
         result_selector_field: Some("type"),
-        result_path: None,
+        result_path: Some("finalText"),
         usage_path: None,
 
         effort_model_suffixes: &[],

@@ -296,14 +296,14 @@ fn push_env(
     Ok(())
 }
 
-fn valid_name(name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
 }
 
-fn invalid(detail: impl Into<String>) -> AdapterError {
+pub(crate) fn invalid(detail: impl Into<String>) -> AdapterError {
     AdapterError::permanent("agent_mcp_server_invalid", "session/open").with_detail(detail.into())
 }
 

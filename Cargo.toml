@@ -1,7 +1,7 @@
 [package]
 name = "a4aa"
 description = "Adapter-For-All-Agents — unified agent client adapter: process supervision, stdio/PTY transports, JSON-RPC and ACP lanes, CLI drivers, and a stdio sidecar for hosts in other languages."
-version = "0.5.1"
+version = "0.5.2"
 edition = "2021"
 rust-version = "1.85"
 license = "Apache-2.0"
@@ -9,6 +9,19 @@ repository = "https://github.com/Unka-Malloc/Adapters-for-All-Agents"
 readme = "README.md"
 keywords = ["agent", "acp", "json-rpc", "pty", "subprocess"]
 categories = ["asynchronous", "network-programming", "os"]
+# Cross-crate integration tests import sibling adapter crates. Their
+# published manifests resolve `a4aa` from crates.io, so an unpacked package
+# would compile two incompatible `a4aa` types into the same test target.
+# They stay in the workspace (and CI) where the path dependency is the only
+# core; the published package ships only tests that use `a4aa` alone.
+exclude = [
+    "tests/agent_cards.rs",
+    "tests/discovery.rs",
+    "tests/lane_recovery.rs",
+    "tests/mechanisms.rs",
+    "tests/native_capability_doc.rs",
+    "tests/opencode_quota.rs",
+]
 
 [lib]
 name = "a4aa"
@@ -66,16 +79,19 @@ libc = "0.2"
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 # Dialect fixtures used by the mechanism tests: the workspace's own
-# per-agent descriptor crates exercise the engine end-to-end.
-a4aa-codex = { path = "crates/a4aa-codex" }
-a4aa-claude = { path = "crates/a4aa-claude" }
-a4aa-cursor = { path = "crates/a4aa-cursor" }
-a4aa-antigravity = { path = "crates/a4aa-antigravity" }
-a4aa-factory = { path = "crates/a4aa-factory" }
-a4aa-pi = { path = "crates/a4aa-pi" }
-a4aa-dsh = { path = "crates/a4aa-dsh" }
-a4aa-opencode = { path = "crates/a4aa-opencode" }
-a4aa-dialects = { path = "crates/a4aa-dialects" }
+# per-agent descriptor crates exercise the engine end-to-end. The version is
+# part of the contract, not decoration: `cargo package` strips a path-only
+# dependency, so an unversioned entry would silently disappear from the
+# published manifest and leave the shipped tests uncompilable.
+a4aa-codex = { path = "crates/a4aa-codex", version = "0.5.0" }
+a4aa-claude = { path = "crates/a4aa-claude", version = "0.5.0" }
+a4aa-cursor = { path = "crates/a4aa-cursor", version = "0.5.0" }
+a4aa-antigravity = { path = "crates/a4aa-antigravity", version = "0.5.0" }
+a4aa-factory = { path = "crates/a4aa-factory", version = "0.5.0" }
+a4aa-pi = { path = "crates/a4aa-pi", version = "0.5.0" }
+a4aa-dsh = { path = "crates/a4aa-dsh", version = "0.5.0" }
+a4aa-opencode = { path = "crates/a4aa-opencode", version = "0.5.0" }
+a4aa-dialects = { path = "crates/a4aa-dialects", version = "0.5.0" }
 
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2"

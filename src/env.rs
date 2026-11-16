@@ -390,4 +390,117 @@ mod tests {
         .unwrap();
         assert_eq!(resolved.get("AGENT_TOKEN").unwrap(), RESOLVED_VALUE);
     }
+
+    #[tokio::test]
+    async fn sanitized_is_allowlist_only_while_inherit_all_keeps_path_and_proxies() {
+        // The same host environment is resolved under both policies. PATH is
+        // allowlisted, so a custom install directory crosses either way; the
+        // proxy spellings tools read are not allowlisted, so Sanitized must
+        // drop them while InheritAll keeps them verbatim (never case-folded).
+        if spec_env(
+            "env::tests::sanitized_is_allowlist_only_while_inherit_all_keeps_path_and_proxies",
+            &[
+                ("PATH", "/opt/custom-agent/bin:/usr/bin:/bin"),
+                ("HTTP_PROXY", "http://127.0.0.1:7890"),
+                ("http_proxy", "http://127.0.0.1:7891"),
+                ("HTTPS_PROXY", "http://127.0.0.1:7892"),
+                ("https_proxy", "http://127.0.0.1:7893"),
+                ("NO_PROXY", "localhost,127.0.0.1,.internal"),
+                ("A4AA_TEST_UNLISTED_MARKER", "ambient"),
+            ],
+        ) {
+            return;
+        }
+
+        let sanitized = resolve(&EnvPolicy::default(), &BTreeMap::new(), &NoSecrets)
+            .await
+            .unwrap();
+        assert_eq!(
+            sanitized.get("PATH").unwrap(),
+            "/opt/custom-agent/bin:/usr/bin:/bin"
+        );
+        for name in [
+            "HTTP_PROXY",
+            "http_proxy",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "NO_PROXY",
+            "A4AA_TEST_UNLISTED_MARKER",
+        ] {
+            assert!(
+                !sanitized.contains_key(name),
+                "Sanitized inherited non-allowlisted `{name}`"
+            );
+        }
+
+        let inherited = resolve(
+            &EnvPolicy::InheritAll {
+                set: BTreeMap::new(),
+            },
+            &BTreeMap::new(),
+            &NoSecrets,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            inherited.get("PATH").unwrap(),
+            "/opt/custom-agent/bin:/usr/bin:/bin"
+        );
+        assert_eq!(
+            inherited.get("HTTP_PROXY").unwrap(),
+            "http://127.0.0.1:7890"
+        );
+        assert_eq!(
+            inherited.get("http_proxy").unwrap(),
+            "http://127.0.0.1:7891"
+        );
+        assert_eq!(
+            inherited.get("HTTPS_PROXY").unwrap(),
+            "http://127.0.0.1:7892"
+        );
+        assert_eq!(
+            inherited.get("https_proxy").unwrap(),
+            "http://127.0.0.1:7893"
+        );
+        assert_eq!(
+            inherited.get("NO_PROXY").unwrap(),
+            "localhost,127.0.0.1,.internal"
+        );
+        assert_eq!(
+            inherited.get("A4AA_TEST_UNLISTED_MARKER").unwrap(),
+            "ambient"
+        );
+    }
+
+    #[tokio::test]
+    async fn sanitized_inherit_widens_the_allowlist_by_exact_name_only() {
+        if spec_env(
+            "env::tests::sanitized_inherit_widens_the_allowlist_by_exact_name_only",
+            &[
+                ("HTTPS_PROXY", "http://127.0.0.1:7890"),
+                ("https_proxy", "http://127.0.0.1:7891"),
+                ("NO_PROXY", "localhost,127.0.0.1"),
+            ],
+        ) {
+            return;
+        }
+
+        let policy = EnvPolicy::Sanitized {
+            // One declared name crosses; its differently-cased sibling and
+            // the rest of the proxy family stay out. A name absent from the
+            // host environment is simply skipped.
+            inherit: vec!["HTTPS_PROXY".to_owned(), "A4AA_TEST_ABSENT".to_owned()],
+            set: BTreeMap::new(),
+        };
+        let resolved = resolve(&policy, &BTreeMap::new(), &NoSecrets)
+            .await
+            .unwrap();
+        assert_eq!(
+            resolved.get("HTTPS_PROXY").unwrap(),
+            "http://127.0.0.1:7890"
+        );
+        assert!(!resolved.contains_key("https_proxy"));
+        assert!(!resolved.contains_key("NO_PROXY"));
+        assert!(!resolved.contains_key("A4AA_TEST_ABSENT"));
+    }
 }

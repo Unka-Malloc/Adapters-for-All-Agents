@@ -10,6 +10,24 @@ a per-commit lint. Refresh every dialect table against the installed
 binary and vendor docs before a release. Release tooling refuses a
 candidate whose dates fall outside the freshness window.
 
+The `a4aa-dialects` registry ships a read-only probe for both halves of
+that gate:
+
+```sh
+cargo run -q -p a4aa-dialects --bin a4aa-dialects -- list
+cargo run -q -p a4aa-dialects --bin a4aa-dialects -- probe --json
+cargo run -q -p a4aa-dialects --bin a4aa-dialects -- probe --check-binaries --gate
+```
+
+`probe` validates every date offline against a 14-day window (pin a
+reference day with `--today`), while `--check-binaries` additionally runs
+each resolved binary's `--version`/`--help` and reports any command or
+flag token the card declares but the help output no longer mentions.
+Local probes run to completion rather than under an arbitrary kill
+deadline, so a slower but viable binary is still measured instead of
+being reported as a probe error. `--gate` exits non-zero on a
+stale/future/invalid date, a missing binary, or a drifting help surface.
+
 Cell vocabulary (matches `a4aa::NativeStatus` kebab-case):
 
 | Status | Meaning |

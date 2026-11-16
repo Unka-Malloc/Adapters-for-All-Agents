@@ -21,6 +21,22 @@ jobs:
         run: rustup component add rustfmt clippy
       - name: Verify
         run: ./scripts/verify.sh
+      # `cargo package` normalizes the manifest: path-only dev-dependencies
+      # disappear and files outside the package directory never ship. Build
+      # the unpacked package's tests to prove the published source is
+      # self-contained instead of trusting the checkout.
+      - name: Verify unpacked package tests compile
+        run: |
+          set -euo pipefail
+          for crate in a4aa a4aa-dialects; do
+            cargo package --locked -p "$crate" --no-verify
+            version="$(cargo metadata --no-deps --format-version 1 \
+              | jq -r --arg crate "$crate" '.packages[] | select(.name == $crate) | .version')"
+            archive="target/package/${crate}-${version}.crate"
+            unpack="$(mktemp -d)"
+            tar -xzf "$archive" -C "$unpack"
+            (cd "$unpack/${crate}-${version}" && cargo test --no-run)
+          done
       - name: Package the tagged crate
         if: startsWith(github.ref, 'refs/tags/')
         env:

@@ -554,7 +554,7 @@ fn dsh_command_code_mount_is_a_real_production_step_and_feeds_the_catalog() {
     let home = tempfile::tempdir().unwrap();
     std::fs::write(
         home.path().join(".credentials.yaml"),
-        include_str!("../crates/a4aa-dsh/tests/fixtures/dsh-command-code-mount.yaml"),
+        include_str!("fixtures/dsh-command-code-mount.yaml"),
     )
     .unwrap();
     let models = [
@@ -583,10 +583,8 @@ fn dsh_command_code_mount_is_a_real_production_step_and_feeds_the_catalog() {
 
     // Once DSH mounts that route, `session/new` advertises the provider in
     // configOptions; the card's catalog parser must read it back.
-    let catalog: serde_json::Value = serde_json::from_str(include_str!(
-        "../crates/a4aa-dsh/tests/fixtures/session_new_config_options.json"
-    ))
-    .unwrap();
+    let catalog: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/session_new_config_options.json")).unwrap();
     let providers = a4aa_dsh::providers_from_config_options(&catalog["configOptions"]);
     let command_code = providers
         .iter()

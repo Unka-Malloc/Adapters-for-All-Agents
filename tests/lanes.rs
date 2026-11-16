@@ -6,8 +6,8 @@ mod test_settings;
 
 use a4aa::rpc::JsonRpcPeer;
 use a4aa::{
-    Adapter, AgentEvent, AgentSpec, CliLaneSpec, CommandSpec, EnvPolicy, EnvValue, LaneSpec,
-    PermissionDecision, PermissionHandler, PermissionPrompt, PromptChannel, RpcCallSpec,
+    Adapter, AgentEvent, AgentSpec, CliLaneSpec, CommandSpec, EnvPolicy, EnvValue, FailureClass,
+    LaneSpec, PermissionDecision, PermissionHandler, PermissionPrompt, PromptChannel, RpcCallSpec,
     RpcLaneSpec, RpcTransport, SelectorPhase, SelectorSupport, SessionConfig, SessionRequest,
     StreamMode, TurnRequest,
 };
@@ -873,8 +873,56 @@ async fn cli_usage_limit_exit_is_quota_exhausted_not_error_outcome() {
     // non-effect custody may replay on the next candidate.
     let error = session.prompt(turn("probe")).await.expect_err("prompt");
     assert_eq!(error.code, "agent_quota_exhausted");
+    assert_eq!(error.failure_class, Some(FailureClass::QuotaExhausted));
     assert!(error.retryable);
     assert!(!error.uncertain_effect);
+}
+
+#[tokio::test]
+async fn cli_auth_refusal_is_a_typed_auth_expired_failure() {
+    let adapter = Adapter::new(cli_spec(
+        "sh",
+        vec![
+            "-c".into(),
+            "exec 0<&-; echo '401 Unauthorized: invalid API key' >&2; exit 1".into(),
+        ],
+        PromptChannel::Stdin,
+        StreamMode::Stdio,
+        None,
+    ));
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let session = adapter
+        .open_session(SessionRequest::default(), tx)
+        .await
+        .expect("open");
+    let error = session.prompt(turn("probe")).await.expect_err("prompt");
+    assert_eq!(error.code, "agent_auth_required");
+    assert_eq!(error.failure_class, Some(FailureClass::AuthExpired));
+    assert!(error.retryable);
+    assert!(!error.uncertain_effect);
+}
+
+#[tokio::test]
+async fn cli_rate_limit_refusal_carries_retry_after() {
+    let adapter = Adapter::new(cli_spec(
+        "sh",
+        vec![
+            "-c".into(),
+            "exec 0<&-; echo '429 Too Many Requests; retry-after: 30' >&2; exit 1".into(),
+        ],
+        PromptChannel::Stdin,
+        StreamMode::Stdio,
+        None,
+    ));
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let session = adapter
+        .open_session(SessionRequest::default(), tx)
+        .await
+        .expect("open");
+    let error = session.prompt(turn("probe")).await.expect_err("prompt");
+    assert_eq!(error.code, "agent_quota_exhausted");
+    assert_eq!(error.failure_class, Some(FailureClass::RateLimited));
+    assert_eq!(error.retry_after_ms, Some(30_000));
 }
 
 #[tokio::test]
@@ -898,6 +946,7 @@ async fn cli_usage_limit_after_output_stays_uncertain_effect() {
     // custody may fail over but must not blind-replay.
     let error = session.prompt(turn("probe")).await.expect_err("prompt");
     assert_eq!(error.code, "agent_quota_exhausted");
+    assert_eq!(error.failure_class, Some(FailureClass::QuotaExhausted));
     assert!(error.retryable);
     assert!(error.uncertain_effect);
 }

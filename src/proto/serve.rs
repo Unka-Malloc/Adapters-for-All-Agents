@@ -29,7 +29,7 @@
 //! protocol machinery of its own.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use serde_json::{json, Value};
@@ -145,7 +145,7 @@ fn parse_response(raw: &[u8]) -> Result<Value, AdapterError> {
         .windows(4)
         .position(|window| window == b"\r\n\r\n")
         .ok_or_else(|| {
-            AdapterError::permanent("agent_protocol_failed", "session/transport")
+            AdapterError::uncertain("agent_transport_failed", "session/transport")
                 .with_detail("response headers never terminated")
         })?;
     let head = String::from_utf8_lossy(&raw[..split]).to_string();
@@ -166,17 +166,20 @@ fn parse_response(raw: &[u8]) -> Result<Value, AdapterError> {
             "server answered HTTP {status}: {}",
             bounds::bounded_prefix(&text, Some(4096))
         );
-        // A 429/5xx body naming quota or capacity means the same thing a
-        // lane error does: custody may fail over, but the effect stays
-        // uncertain.
-        if crate::error::quota_or_capacity_refusal(&text) || status == 429 {
+        // A 429/5xx body naming quota or capacity, or a 429/502/503/504/529
+        // gateway/overload status, is failover-eligible with uncertain effect.
+        if crate::error::quota_or_capacity_refusal(&text)
+            || matches!(status, 429 | 502 | 503 | 504 | 529)
+        {
             let mut failure = AdapterError::uncertain("agent_quota_exhausted", "session/transport")
                 .with_refusal(&text)
                 .with_detail(detail);
-            // A bare 429 need not carry classifiable body wording; the
-            // status itself names the rate limit.
             if failure.failure_class.is_none() {
-                failure.failure_class = Some(FailureClass::RateLimited);
+                failure.failure_class = Some(if status == 429 {
+                    FailureClass::RateLimited
+                } else {
+                    FailureClass::ModelOverloaded
+                });
             }
             return Err(failure);
         }
@@ -236,15 +239,122 @@ fn decode_chunked(raw: &[u8]) -> Result<Vec<u8>, AdapterError> {
     }
 }
 
+/// Validate the lane's declared MCP servers before the server is spawned.
+///
+/// Two shapes are accepted: the ACP declaration (`{name, command, args,
+/// env}`) and the server's own `local` entry (`{type:"local", command:[…],
+/// environment:{…}}`). Every entry needs a name and a non-empty command; a
+/// malformed entry fails the whole open with `agent_mcp_server_invalid`
+/// instead of being dropped, because a session that silently loses its
+/// tools can still produce a plausible answer without ever submitting the
+/// verdict the tools exist for.
+/// Parse one ACP declaration. A `type` member is not part of the ACP shape,
+/// but hosts commonly label stdio entries with it; `stdio` is accepted and
+/// stripped, while any other transport is refused rather than reinterpreted.
+fn acp_mcp_server(server: &Value) -> Result<crate::mcp::McpServer, AdapterError> {
+    let mut value = server.clone();
+    let object = value
+        .as_object_mut()
+        .ok_or_else(|| crate::mcp::invalid("an MCP server entry must be an object"))?;
+    match object.get("type") {
+        None => {}
+        Some(Value::String(kind)) if kind == "stdio" => {
+            object.remove("type");
+        }
+        Some(Value::String(kind)) => {
+            return Err(crate::mcp::invalid(format!(
+                "unsupported MCP server `type` `{kind}`; use the ACP `{{name, command, args, env}}` shape or `type: \"local\"`"
+            )))
+        }
+        Some(_) => {
+            return Err(crate::mcp::invalid(
+                "MCP server `type` must be a string when present",
+            ))
+        }
+    }
+    crate::mcp::McpServer::from_value(&value)
+}
+
+fn validate_mcp_servers(servers: &[Value]) -> Result<(), AdapterError> {
+    let mut names = std::collections::BTreeSet::new();
+    for (index, server) in servers.iter().enumerate() {
+        let object = server.as_object().ok_or_else(|| {
+            crate::mcp::invalid(format!(
+                "MCP server entry #{index} must be an object in the ACP `{{name, command, args, env}}` or local `{{type, command, environment}}` shape"
+            ))
+        })?;
+        let name = object
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|name| crate::mcp::valid_name(name))
+            .ok_or_else(|| {
+                crate::mcp::invalid(
+                    "MCP server `name` must be non-empty and use only ASCII letters, digits, `_` or `-`",
+                )
+            })?;
+        if !names.insert(name.to_owned()) {
+            return Err(crate::mcp::invalid(format!(
+                "MCP server name `{name}` is declared more than once"
+            )));
+        }
+        if object.get("type").and_then(Value::as_str) == Some("local") {
+            object
+                .get("command")
+                .and_then(Value::as_array)
+                .filter(|command| {
+                    command
+                        .first()
+                        .and_then(Value::as_str)
+                        .is_some_and(|program| !program.trim().is_empty())
+                        && command.iter().all(Value::is_string)
+                })
+                .ok_or_else(|| {
+                    crate::mcp::invalid(format!(
+                        "local MCP server `{name}` needs a non-empty string `command` array"
+                    ))
+                })?;
+            if let Some(environment) = object.get("environment") {
+                let environment = environment.as_object().ok_or_else(|| {
+                    crate::mcp::invalid(format!(
+                        "local MCP server `{name}` `environment` must be an object of string values"
+                    ))
+                })?;
+                if environment.values().any(|value| !value.is_string()) {
+                    return Err(crate::mcp::invalid(format!(
+                        "local MCP server `{name}` `environment` must be an object of string values"
+                    )));
+                }
+            }
+            if object
+                .get("enabled")
+                .is_some_and(|enabled| !enabled.is_boolean())
+            {
+                return Err(crate::mcp::invalid(format!(
+                    "local MCP server `{name}` `enabled` must be a boolean"
+                )));
+            }
+        } else {
+            // The ACP shape validates command, args and env (array or
+            // profile map) and rejects unrecognized fields.
+            acp_mcp_server(server)?;
+        }
+    }
+    Ok(())
+}
+
 /// Merge the lane's declared MCP servers into the server configuration the
 /// spec environment carries: `mcp.servers.<name>` gets a `local` entry with
 /// the stdio command line and environment. ACP-style entries
 /// (`{name, command, args, env:[{name,value}]}`) translate to the server
 /// config shape; entries already in the server shape pass through.
-fn merge_mcp_servers(env: &mut BTreeMap<String, std::ffi::OsString>, servers: &[Value]) {
+fn merge_mcp_servers(
+    env: &mut BTreeMap<String, std::ffi::OsString>,
+    servers: &[Value],
+) -> Result<(), AdapterError> {
     if servers.is_empty() {
-        return;
+        return Ok(());
     }
+    validate_mcp_servers(servers)?;
     let key = "OPENCODE_CONFIG_CONTENT";
     let mut document: Value = env
         .get(key)
@@ -260,35 +370,23 @@ fn merge_mcp_servers(env: &mut BTreeMap<String, std::ffi::OsString>, servers: &[
     }
     let registry = document["mcp"]["servers"].as_object_mut().unwrap();
     for server in servers {
-        let Some(name) = server["name"].as_str() else {
-            continue;
-        };
+        let name = server["name"]
+            .as_str()
+            .ok_or_else(|| crate::mcp::invalid("MCP server entry has no name"))?;
         if server.get("type").and_then(Value::as_str) == Some("local") {
             registry.insert(name.to_owned(), server.clone());
             continue;
         }
-        let mut command = vec![server["command"].as_str().unwrap_or_default().to_owned()];
-        command.extend(
-            server["args"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(str::to_owned),
-        );
-        let environment: serde_json::Map<String, Value> = server["env"]
-            .as_array()
+        let server = acp_mcp_server(server)?;
+        let mut command = vec![server.command];
+        command.extend(server.args);
+        let environment: serde_json::Map<String, Value> = server
+            .env
             .into_iter()
-            .flatten()
-            .filter_map(|entry| {
-                Some((
-                    entry["name"].as_str()?.to_owned(),
-                    Value::String(entry["value"].as_str()?.to_owned()),
-                ))
-            })
+            .map(|(name, value)| (name, Value::String(value)))
             .collect();
         registry.insert(
-            name.to_owned(),
+            server.name,
             json!({
                 "type": "local",
                 "command": command,
@@ -301,21 +399,25 @@ fn merge_mcp_servers(env: &mut BTreeMap<String, std::ffi::OsString>, servers: &[
         key.to_owned(),
         std::ffi::OsString::from(document.to_string()),
     );
+    Ok(())
 }
 
 /// Read the server's startup output until both discovery lines arrive:
 /// `server listening on <url>` and `server password <secret>`.
-async fn discover<R>(stdout: R, observer: SharedObserver) -> Result<ServerEndpoint, AdapterError>
+async fn discover<R>(
+    stdout: &mut BufReader<R>,
+    observer: SharedObserver,
+) -> Result<ServerEndpoint, AdapterError>
 where
     R: tokio::io::AsyncRead + Unpin,
 {
-    let mut lines = BufReader::new(stdout).lines();
     let mut base = None;
     let mut password: Option<String> = None;
     for _ in 0..DISCOVERY_LINES {
-        let line = match lines.next_line().await {
-            Ok(Some(line)) => line,
-            Ok(None) => break,
+        let mut line = String::new();
+        match stdout.read_line(&mut line).await {
+            Ok(0) => break,
+            Ok(_) => {}
             Err(error) => {
                 return Err(AdapterError::io(
                     "agent_protocol_failed",
@@ -323,7 +425,8 @@ where
                     error,
                 ));
             }
-        };
+        }
+        let line = line.trim_end_matches(['\n', '\r']).to_owned();
         // Any line carrying the announcement's credential — the password
         // line itself or a later echo — reaches observers only with the
         // secret replaced.
@@ -376,6 +479,19 @@ where
     })
 }
 
+/// Keep the server's stdout pipe drained after discovery. The server may keep
+/// writing its own logging to stdout for the whole session; dropping the
+/// `ChildStdout` closes the read end and turns the next write into EPIPE (or
+/// blocks once the pipe buffer fills), which can kill a paid turn. The bytes
+/// are discarded deliberately: the REST API is the session surface, and the
+/// observer already received the startup banner during discovery.
+async fn drain_stdout<R>(mut stdout: BufReader<R>)
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    let _ = tokio::io::copy(&mut stdout, &mut tokio::io::sink()).await;
+}
+
 /// The serve lane: drives the agent's native HTTP server.
 pub struct ServeLane {
     pub max_output_bytes: Option<usize>,
@@ -395,7 +511,7 @@ impl ServeLane {
         events: mpsc::UnboundedSender<AgentEvent>,
     ) -> Result<ServeSession, AdapterError> {
         let mut env = crate::env::resolve(&self.command.env, &request.env, &*self.secrets).await?;
-        merge_mcp_servers(&mut env, &self.mcp_servers);
+        merge_mcp_servers(&mut env, &self.mcp_servers)?;
         // A requested permission preset has no per-session API on this
         // lane; it is honoured only when the configuration the spec itself
         // injects verifiably denies every mutating tool — the strictest
@@ -426,13 +542,18 @@ impl ServeLane {
                 bounds::StderrTail::default(),
             ));
         }
-        let endpoint = match discover(stdout, self.observer.clone()).await {
+        let mut stdout = BufReader::new(stdout);
+        let endpoint = match discover(&mut stdout, self.observer.clone()).await {
             Ok(endpoint) => endpoint,
             Err(error) => {
                 let _ = child.terminate().await;
                 return Err(error);
             }
         };
+        // Discovery only borrows the pipe. Keeping the reader alive (and
+        // draining it in the background) is what lets the server keep its
+        // stdout open for the rest of the session.
+        tokio::spawn(drain_stdout(stdout));
         let http = HttpClient {
             base: endpoint.base,
             auth: endpoint.auth,
@@ -461,7 +582,9 @@ impl ServeLane {
             child: Mutex::new(child),
             events,
             max_output_bytes: self.max_output_bytes,
-            cancelled: AtomicBool::new(false),
+            turn_lock: Mutex::new(()),
+            current_generation: AtomicU64::new(0),
+            cancelled_generation: AtomicU64::new(0),
         };
         if let Some(model) = request.config.model.as_deref() {
             session.apply_model(model).await?;
@@ -514,9 +637,15 @@ pub struct ServeSession {
     child: Mutex<SupervisedChild>,
     events: mpsc::UnboundedSender<AgentEvent>,
     max_output_bytes: Option<usize>,
-    /// Set when a turn observed an interrupt; the poll loop treats the
-    /// terminal record that follows as a cancellation.
-    cancelled: AtomicBool,
+    /// One turn at a time per session. The feed is shared by the whole
+    /// session, so overlapping prompts would attribute another turn's
+    /// assistant records to whichever poll ran first.
+    turn_lock: Mutex<()>,
+    /// Incremented at the start of every turn. A cancel applies only to the
+    /// generation that was current when its interrupt succeeded, so an idle
+    /// cancel (or a failed interrupt) can never relabel a later failure.
+    current_generation: AtomicU64,
+    cancelled_generation: AtomicU64,
 }
 
 impl ServeSession {
@@ -547,6 +676,11 @@ impl ServeSession {
     /// outcome. Assistant text collected along the way becomes the turn's
     /// output.
     pub async fn prompt(&self, request: TurnRequest) -> Result<TurnOutcome, AdapterError> {
+        // Hold the lock across the whole turn, not just the POST: the poll
+        // reads one shared feed, so a second prompt must not start until the
+        // first turn's terminal record (and its text) belongs to nobody else.
+        let _turn = self.turn_lock.lock().await;
+        let generation = self.current_generation.fetch_add(1, Ordering::AcqRel) + 1;
         if let Some(model) = request.model.as_deref() {
             self.apply_model(model).await?;
         }
@@ -592,7 +726,9 @@ impl ServeSession {
                     }
                     return Ok(self.outcome(text, usage));
                 }
-                Some(IdleRecord { .. }) if self.cancelled.load(Ordering::Acquire) => {
+                Some(IdleRecord { .. })
+                    if self.cancelled_generation.load(Ordering::Acquire) == generation =>
+                {
                     return Err(AdapterError::permanent(
                         "agent_session_cancelled",
                         "session/prompt",
@@ -637,9 +773,11 @@ impl ServeSession {
     }
 
     /// Interrupt the in-flight turn; the poll loop reports the terminal
-    /// record that follows as the failed outcome it is.
+    /// record that follows as the failed outcome it is. The cancellation
+    /// marker is set only after the interrupt is acknowledged, and only for
+    /// the turn generation it targeted.
     pub async fn cancel(&self) -> Result<(), AdapterError> {
-        self.cancelled.store(true, Ordering::Release);
+        let generation = self.current_generation.load(Ordering::Acquire);
         self.http
             .call(
                 "POST",
@@ -647,6 +785,8 @@ impl ServeSession {
                 Some(&json!({})),
             )
             .await?;
+        self.cancelled_generation
+            .store(generation, Ordering::Release);
         Ok(())
     }
 
@@ -868,6 +1008,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stdout_after_discovery_stays_drained_until_the_server_exits() {
+        // A serve proxy may keep logging to stdout after its banner. The
+        // reader must survive discovery: without a drain the 8 MiB write
+        // below fills the pipe and the child can never exit.
+        let mut child = tokio::process::Command::new("sh")
+            .arg("-c")
+            .arg(
+                "printf 'server listening on http://127.0.0.1:9\\nserver password probe\\n'; \
+                 head -c 8388608 /dev/zero",
+            )
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("spawn the stdout fixture");
+        let mut stdout = BufReader::new(child.stdout.take().expect("fixture stdout"));
+        let endpoint = discover(&mut stdout, crate::observe::none())
+            .await
+            .expect("discover fixture endpoint");
+        assert_eq!(endpoint.base, "http://127.0.0.1:9");
+        let drain = tokio::spawn(drain_stdout(stdout));
+        let status = tokio::time::timeout(std::time::Duration::from_secs(10), child.wait())
+            .await
+            .expect("post-discovery stdout was not drained; the server blocked")
+            .expect("wait for the fixture");
+        assert!(status.success());
+        tokio::time::timeout(std::time::Duration::from_secs(10), drain)
+            .await
+            .expect("drain finishes at EOF")
+            .expect("drain task");
+    }
+
+    #[tokio::test]
     async fn discovery_never_forwards_the_password_to_observers() {
         struct Seen(std::sync::Mutex<Vec<Vec<u8>>>);
         impl crate::observe::Observer for Seen {
@@ -881,7 +1054,8 @@ mod tests {
             "server password s3cret-value\nnote: s3cret-value echoed\nserver listening on http://{loopback}:{}\n",
             9000
         );
-        let endpoint = discover(feed.as_bytes(), Some(seen.clone())).await.unwrap();
+        let mut stdout = BufReader::new(feed.as_bytes());
+        let endpoint = discover(&mut stdout, Some(seen.clone())).await.unwrap();
         assert_eq!(endpoint.auth, base64(b"opencode:s3cret-value"));
         for line in seen.0.lock().unwrap().iter() {
             assert!(
@@ -944,7 +1118,8 @@ mod tests {
                 "command": "/bin/tool", "args": ["serve", "--run", "r1"],
                 "env": [{"name": "K", "value": "V"}],
             })],
-        );
+        )
+        .expect("the ACP entry is valid");
         let document: Value =
             serde_json::from_str(&env["OPENCODE_CONFIG_CONTENT"].to_string_lossy()).unwrap();
         assert_eq!(document["enabled_providers"][0], "opencode");
@@ -958,9 +1133,77 @@ mod tests {
         assert_eq!(entry["enabled"], true);
     }
 
-    const OPENCODE_QUOTA_FIXTURE: &str = include_str!(
-        "../../crates/a4aa-opencode/tests/fixtures/opencode-quota-refusal-synthetic.json"
-    );
+    #[test]
+    fn malformed_mcp_entries_are_refused_instead_of_dropped() {
+        for (label, server) in [
+            ("nameless", json!({"command": "/bin/tool"})),
+            ("empty name", json!({"name": "", "command": "/bin/tool"})),
+            ("empty command", json!({"name": "audit", "command": "   "})),
+            (
+                "empty local command",
+                json!({"name": "audit", "type": "local", "command": []}),
+            ),
+            (
+                "missing local command",
+                json!({"name": "audit", "type": "local"}),
+            ),
+            (
+                "local non-string command",
+                json!({"name": "audit", "type": "local", "command": ["/bin/tool", 3]}),
+            ),
+            (
+                "unknown transport",
+                json!({"name": "audit", "type": "sse", "command": "/bin/tool"}),
+            ),
+            ("non-object", json!(42)),
+        ] {
+            let mut env = BTreeMap::new();
+            let error = merge_mcp_servers(&mut env, &[server])
+                .expect_err(&format!("{label} must be refused"));
+            assert_eq!(error.code, "agent_mcp_server_invalid", "{label}: {error}");
+            assert!(
+                !env.contains_key("OPENCODE_CONFIG_CONTENT"),
+                "{label} must not install a partial config"
+            );
+        }
+        // Duplicate names would make the registration key ambiguous.
+        let mut env = BTreeMap::new();
+        let error = merge_mcp_servers(
+            &mut env,
+            &[
+                json!({"name": "audit", "command": "/bin/tool"}),
+                json!({"name": "audit", "command": "/bin/other"}),
+            ],
+        )
+        .expect_err("duplicate server names must be refused");
+        assert_eq!(error.code, "agent_mcp_server_invalid");
+    }
+
+    #[test]
+    fn local_mcp_entries_pass_through_with_a_validated_command() {
+        let mut env = BTreeMap::new();
+        merge_mcp_servers(
+            &mut env,
+            &[json!({
+                "name": "audit",
+                "type": "local",
+                "command": ["/bin/tool", "serve"],
+                "environment": {"K": "V"},
+                "enabled": true,
+            })],
+        )
+        .expect("a local entry is valid");
+        let document: Value =
+            serde_json::from_str(&env["OPENCODE_CONFIG_CONTENT"].to_string_lossy()).unwrap();
+        assert_eq!(
+            document["mcp"]["servers"]["audit"]["command"],
+            json!(["/bin/tool", "serve"])
+        );
+        assert_eq!(document["mcp"]["servers"]["audit"]["environment"]["K"], "V");
+    }
+
+    const OPENCODE_QUOTA_FIXTURE: &str =
+        include_str!("../../tests/fixtures/opencode-quota-refusal-synthetic.json");
 
     #[test]
     fn synthetic_opencode_quota_refusal_is_agent_quota_exhausted() {
@@ -1154,5 +1397,277 @@ mod tests {
         let usage = usage.unwrap();
         assert_eq!(usage.input, Some(10));
         assert_eq!(usage.cached_input, Some(6));
+    }
+
+    #[test]
+    fn transient_gateway_status_and_truncated_response_stay_retryable() {
+        for (status, expected_class) in [
+            (429, FailureClass::RateLimited),
+            (502, FailureClass::ModelOverloaded),
+            (503, FailureClass::ModelOverloaded),
+            (504, FailureClass::ModelOverloaded),
+            (529, FailureClass::ModelOverloaded),
+        ] {
+            let raw = format!("HTTP/1.1 {status} Error\r\nContent-Length: 4\r\n\r\nbusy");
+            let error = parse_response(raw.as_bytes()).unwrap_err();
+            assert_eq!(error.code, "agent_quota_exhausted");
+            assert!(error.retryable, "status {status} must be retryable");
+            assert_eq!(error.failure_class, Some(expected_class));
+        }
+        let truncated = parse_response(b"HTTP/1.1 200 OK").unwrap_err();
+        assert_eq!(truncated.code, "agent_transport_failed");
+        assert!(truncated.retryable);
+        assert!(truncated.uncertain_effect);
+    }
+
+    // ---------------------- fake native server -------------------------
+
+    /// Deterministic OpenCode-shaped server for the lane's turn semantics.
+    /// The child process only announces this endpoint and sleeps; all HTTP
+    /// state lives here so prompts are acknowledged without a model call.
+    #[derive(Default)]
+    struct FakeState {
+        turns: Vec<(u64, String)>,
+        next_marker: u64,
+        refusal: Option<(String, String)>,
+        interrupt_fails: bool,
+    }
+
+    async fn fake_opencode(
+        refusal: Option<(&str, &str)>,
+        interrupt_fails: bool,
+    ) -> (u16, Arc<std::sync::Mutex<FakeState>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind fake server");
+        let port = listener.local_addr().expect("fake server addr").port();
+        let state = Arc::new(std::sync::Mutex::new(FakeState {
+            refusal: refusal.map(|(kind, message)| (kind.to_owned(), message.to_owned())),
+            interrupt_fails,
+            ..FakeState::default()
+        }));
+        let shared = state.clone();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let state = shared.clone();
+                tokio::spawn(async move {
+                    fake_respond(&mut stream, state).await;
+                });
+            }
+        });
+        (port, state)
+    }
+
+    async fn fake_respond(
+        stream: &mut tokio::net::TcpStream,
+        state: Arc<std::sync::Mutex<FakeState>>,
+    ) {
+        let (method, path, body) = fake_read(stream).await;
+        let (status, response) = if method == "POST" && path == "/api/session" {
+            (200, json!({"data": {"id": "s-1"}}))
+        } else if method == "POST" && path.ends_with("/prompt") {
+            let text = body["text"].as_str().unwrap_or_default().to_owned();
+            let marker = {
+                let mut state = state.lock().unwrap();
+                // Wide spacing keeps each turn's records strictly between
+                // its own marker and the next turn's marker, the way real
+                // millisecond timestamps do.
+                state.next_marker += 1000;
+                let marker = state.next_marker;
+                state.turns.push((marker, format!("reply:{text}")));
+                marker
+            };
+            (200, json!({"data": {"time": {"created": marker}}}))
+        } else if method == "GET" && path.ends_with("/message") {
+            let state = state.lock().unwrap();
+            let mut records = Vec::new();
+            for (marker, reply) in state.turns.iter().rev() {
+                if let Some((kind, message)) = &state.refusal {
+                    records.push(json!({
+                        "type": "idle", "outcome": "failed",
+                        "time": {"created": marker + 2},
+                        "error": {"type": kind, "message": message},
+                    }));
+                    records.push(json!({
+                        "type": "assistant",
+                        "time": {"created": marker + 1},
+                        "content": [], "tokens": null,
+                    }));
+                } else {
+                    records.push(json!({
+                        "type": "idle", "outcome": "succeeded",
+                        "time": {"created": marker + 2},
+                    }));
+                    records.push(json!({
+                        "type": "assistant",
+                        "time": {"created": marker + 1},
+                        "content": [{"type": "text", "text": reply}],
+                        "tokens": null,
+                    }));
+                }
+                records.push(json!({"type": "user", "time": {"created": marker}}));
+            }
+            (200, json!({"data": records}))
+        } else if method == "POST" && path.ends_with("/interrupt") {
+            let fails = state.lock().unwrap().interrupt_fails;
+            if fails {
+                (400, json!({"error": "interrupt refused"}))
+            } else {
+                (200, json!({}))
+            }
+        } else if method == "POST" && path.ends_with("/model") {
+            (200, json!({"data": {}}))
+        } else {
+            (404, json!({"error": "not found"}))
+        };
+        let payload = response.to_string();
+        let head = format!(
+            "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            payload.len()
+        );
+        let _ = stream.write_all(head.as_bytes()).await;
+        let _ = stream.write_all(payload.as_bytes()).await;
+        let _ = stream.shutdown().await;
+    }
+
+    async fn fake_read(stream: &mut tokio::net::TcpStream) -> (String, String, Value) {
+        let mut raw = Vec::new();
+        let mut chunk = [0u8; 4096];
+        let head_end = loop {
+            let read = stream.read(&mut chunk).await.unwrap_or(0);
+            if read == 0 {
+                break raw.len();
+            }
+            raw.extend_from_slice(&chunk[..read]);
+            if let Some(position) = raw.windows(4).position(|window| window == b"\r\n\r\n") {
+                break position + 4;
+            }
+        };
+        let head = String::from_utf8_lossy(&raw[..head_end.min(raw.len())]).to_string();
+        let length = head
+            .lines()
+            .find_map(|line| {
+                let (key, value) = line.split_once(':')?;
+                key.eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse::<usize>().ok())
+                    .flatten()
+            })
+            .unwrap_or(0);
+        while raw.len() < head_end + length {
+            let read = stream.read(&mut chunk).await.unwrap_or(0);
+            if read == 0 {
+                break;
+            }
+            raw.extend_from_slice(&chunk[..read]);
+        }
+        let body = serde_json::from_slice(&raw[head_end..(head_end + length).min(raw.len())])
+            .unwrap_or(Value::Null);
+        let first = head.lines().next().unwrap_or_default();
+        let mut parts = first.split_whitespace();
+        (
+            parts.next().unwrap_or_default().to_owned(),
+            parts.next().unwrap_or_default().to_owned(),
+            body,
+        )
+    }
+
+    async fn open_fake_session(port: u16) -> ServeSession {
+        let script = format!(
+            "printf 'server listening on http://127.0.0.1:{port}\\nserver password probe\\n'; sleep 60"
+        );
+        let lane = ServeLane {
+            max_output_bytes: None,
+            command: CommandSpec {
+                program: "sh".into(),
+                args: vec!["-c".into(), script],
+                cwd: None,
+                env: crate::env::EnvPolicy::default(),
+            },
+            mcp_servers: Vec::new(),
+            client_name: "fake-opencode".into(),
+            secrets: Arc::new(crate::env::NoSecrets),
+            observer: crate::observe::none(),
+        };
+        let (events, _rx) = mpsc::unbounded_channel();
+        lane.open(SessionRequest::default(), events)
+            .await
+            .expect("open against the fake server")
+    }
+
+    fn prompt(text: &str) -> TurnRequest {
+        TurnRequest {
+            text: text.to_owned(),
+            model: None,
+            effort: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn idle_cancel_does_not_relabel_a_later_quota_refusal() {
+        tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            let (port, _state) =
+                fake_opencode(Some(("provider.quota", "Free usage limit reached.")), false).await;
+            let session = open_fake_session(port).await;
+            // No turn has started: the cancel is acknowledged but must not
+            // become the label of the next failure.
+            session.cancel().await.expect("idle interrupt acknowledged");
+            let error = session
+                .prompt(prompt("quota"))
+                .await
+                .expect_err("the provider refuses the turn");
+            assert_eq!(error.code, "agent_quota_exhausted", "{error}");
+            assert_eq!(error.failure_class, Some(FailureClass::QuotaExhausted));
+            assert!(
+                error.retryable && !error.uncertain_effect,
+                "an unserved quota refusal stays replayable: {error}"
+            );
+            session.close().await.expect("close");
+        })
+        .await
+        .expect("idle-cancel quota test timed out");
+    }
+
+    #[tokio::test]
+    async fn failed_interrupt_does_not_relabel_a_later_quota_refusal() {
+        tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            let (port, state) =
+                fake_opencode(Some(("provider.quota", "Free usage limit reached.")), true).await;
+            let session = open_fake_session(port).await;
+            let interrupt = session.cancel().await.expect_err("interrupt is refused");
+            assert_eq!(interrupt.code, "agent_protocol_failed", "{interrupt}");
+            state.lock().unwrap().interrupt_fails = false;
+            let error = session
+                .prompt(prompt("quota"))
+                .await
+                .expect_err("the provider refuses the turn");
+            assert_eq!(error.code, "agent_quota_exhausted", "{error}");
+            session.close().await.expect("close");
+        })
+        .await
+        .expect("failed-interrupt quota test timed out");
+    }
+
+    #[tokio::test]
+    async fn concurrent_prompts_do_not_share_a_turn_feed() {
+        tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            let (port, state) = fake_opencode(None, false).await;
+            let session = open_fake_session(port).await;
+            let (first, second) =
+                tokio::join!(session.prompt(prompt("a")), session.prompt(prompt("b")),);
+            let mut texts = vec![
+                first.expect("first prompt").text,
+                second.expect("second prompt").text,
+            ];
+            texts.sort();
+            assert_eq!(
+                texts,
+                ["reply:a", "reply:b"],
+                "each prompt must receive only its own assistant records"
+            );
+            assert_eq!(state.lock().unwrap().turns.len(), 2);
+            session.close().await.expect("close");
+        })
+        .await
+        .expect("concurrent prompt test timed out");
     }
 }

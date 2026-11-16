@@ -6,10 +6,24 @@ crate's adapters verbatim — one subprocess per host process.
 
 ## Framing
 
-- One JSON-RPC message per line (`\n`-terminated), UTF-8, max 64 MiB + line
-  terminator slack — the link forwards agent payloads such as transcript
-  frames upstream. Oversized or malformed lines are reported through the
-  delegate's protocol-error path and the stream continues.
+- One JSON-RPC message per line (`\n`-terminated), UTF-8. The two directions
+  have different limits:
+  - **host → sidecar ingress** is capped at **1 MiB per line, including the
+    terminating newline**. This direction carries control frames only; a
+    caller cannot buy a larger request bound over the wire.
+  - **sidecar → host egress** has no cap applied by the sidecar. Agent
+    payloads such as transcript frames can approach the 64 MiB lane frame
+    ceiling, so a host must size its own read buffer accordingly rather than
+    reusing the 1 MiB ingress limit.
+- An oversized or malformed **ingress** line is terminal, not recoverable:
+  the reader stops, the peer is marked closed, pending calls fail with a
+  transport error (`oversized_frame` / `invalid_frame`), every open session
+  is closed through the normal EOF cleanup path, and the sidecar exits after
+  cleanup. A host that loses the link must start a new sidecar and re-open
+  its sessions; it cannot continue on the same stream.
+- A malformed notification is not skipped while the stream continues: the
+  discarded bytes cannot be correlated with a pending call, so the whole
+  link fails closed.
 - Request ids are arbitrary JSON values and are echoed verbatim (ACP-style
   UUID strings are legal ids).
 - Every method is dispatched on its own task: a long-running

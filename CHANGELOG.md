@@ -1,7 +1,44 @@
 # Changelog
 
-## Unreleased
+## 0.5.2 — 2026-11-16
 
+Core-only patch: `a4aa` is 0.5.2. The adapter family keeps its published
+0.5.0 versions, except `a4aa-command-code` and `a4aa-dialects`, which move
+to 0.5.1 for their source fixes; every adapter manifest accepts this core
+through its `^0.5.0` requirement, so no coordinated 0.5.2 adapter release
+is required.
+
+- Add the structured refusal taxonomy: `FailureClass`
+  (`quota_exhausted`, `rate_limited`, `model_overloaded`, `auth_expired`),
+  `AdapterError.failure_class` / `retry_after_ms`, and the lane-neutral
+  `classify_refusal` / `refusal_failure` helpers. CLI, ACP, RPC and serve
+  refusal paths attach the class, and `a4aa serve` error `data` gains
+  optional `failureClass` and `retryAfterMs` alongside `code`, `stage`,
+  `retryable` and `uncertainEffect`.
+- Correct the sidecar framing contract: `docs/sidecar-protocol.md` now
+  states the real 1 MiB host→sidecar ingress cap and that an oversized or
+  malformed ingress line is terminal (peer closed, pending calls fail,
+  sessions closed through EOF cleanup, sidecar exits). The duplicated
+  64 MiB/recovery claim is removed from the sidecar skill.
+- Keep the serve child's stdout drained after startup discovery, so a
+  server that keeps logging to stdout cannot receive EPIPE or block on a
+  full pipe mid-session.
+- Refuse a malformed serve-lane MCP server declaration before spawn with
+  `agent_mcp_server_invalid`; a nameless entry or an empty command is
+  never silently dropped or turned into an empty command.
+- Scope serve cancellation to the turn generation that a successful
+  interrupt targeted, and serialize prompts per session so a late quota,
+  auth or transport failure keeps its real class and each turn receives
+  only its own message feed.
+- Point the Command Code card at the final `{"type":"result",…}` record's
+  `finalText` reply instead of falling back to accumulated raw NDJSON.
+- Make the published test sources self-contained: root fixtures live under
+  `tests/fixtures/`, path dev-dependencies carry versions so packaging
+  keeps them, the native-table doc consistency test moved out of the
+  `a4aa-dialects` package, and cross-crate integration tests that need a
+  sibling adapter stay in the workspace instead of shipping two
+  incompatible `a4aa` types in one packaged test target. CI now builds the
+  tests of the unpacked `a4aa` and `a4aa-dialects` packages.
 - Resolve `ahe`, `acop` and `token-usage-detector` from crates.io instead
   of sibling checkouts; a fresh clone builds and verifies on its own.
 

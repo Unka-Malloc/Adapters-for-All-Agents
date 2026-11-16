@@ -63,7 +63,7 @@ let plan = a4aa_pi::adapt(&mechanisms); // or a4aa::adapt(a4aa_pi::dialect(), &s
 | --- | --- |
 | `a4aa` (this crate) | Shared vocabulary only: `MechanismSet`, `Dialect`/surface types, the `adapt` engine, `Dialect::generic()`; hook surfaces and the hook-installation engine come from `a4aa::hooks` (`ahe::install`) |
 | `crates/a4aa-<agent>` | That agent's `Dialect` const: skills/commands/subagents paths, permission/MCP config surfaces, and a reference to its AHE-owned hook descriptor |
-| `crates/a4aa-dialects` | Optional name→`Dialect` registry for multi-agent hosts. Pulls in all adapters; single-agent hosts should not use it |
+| `crates/a4aa-dialects` | Optional name→`Dialect` registry and read-only freshness/CLI-surface probe for multi-agent hosts. Pulls in all adapters; single-agent hosts should not use it |
 
 Every adapter crate is independently installable and independently
 maintained — a change to `a4aa-codex`'s descriptor never touches
@@ -76,7 +76,12 @@ Each adapter crate also publishes a dated native-capability table
 surfaces, MCP registration, config locations, and AwP primitives.
 [`docs/native-capability.md`](docs/native-capability.md) is the aggregated
 master table. `last_verified` is a freshness gate enforced by release
-tooling before a release ships.
+tooling before a release ships. The `a4aa-dialects` registry also ships a
+read-only probe for that gate: `a4aa-dialects list`,
+`a4aa-dialects probe --json`, and
+`a4aa-dialects probe --check-binaries --gate` check the recorded dates
+offline and report command/flag drift against each installed binary's
+`--help` output.
 
 ## Invariants
 

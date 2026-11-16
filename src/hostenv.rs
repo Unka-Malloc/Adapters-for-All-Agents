@@ -124,8 +124,34 @@ fn apply_snapshot_to_command(vars: &BTreeMap<String, String>, command: &mut Comm
 /// first (the user shell is the default command authority), then the host
 /// process PATH as the fallback for a binary the shell snapshot does not name.
 pub fn search_path_dirs() -> Vec<PathBuf> {
-    let shell_path = get("PATH").map(OsString::from);
+    let shell_path = snapshot_path();
     search_path_dirs_from(shell_path.as_deref(), std::env::var_os("PATH").as_deref())
+}
+
+/// The snapshot PATH the search space starts from. A test-pinned snapshot is
+/// the calling thread's launch authority, so path resolution must observe the
+/// same values `apply_to_command` would apply — otherwise a host's fixture
+/// test would silently search the machine's real shell PATH.
+fn snapshot_path() -> Option<OsString> {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(vars) = SNAPSHOT_OVERRIDE.with(|cell| cell.borrow().clone()) {
+        return snapshot_value(&vars, "PATH").map(OsString::from);
+    }
+    get("PATH").map(OsString::from)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn snapshot_value<'a>(vars: &'a BTreeMap<String, String>, key: &str) -> Option<&'a String> {
+    #[cfg(windows)]
+    {
+        vars.iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(key))
+            .map(|(_, value)| value)
+    }
+    #[cfg(not(windows))]
+    {
+        vars.get(key)
+    }
 }
 
 fn search_path_dirs_from(shell_path: Option<&OsStr>, process_path: Option<&OsStr>) -> Vec<PathBuf> {
@@ -528,6 +554,171 @@ mod tests {
             Some("1")
         );
         assert_eq!(command_env_value(&command, "TERM").as_deref(), Some("dumb"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bounded_capture_keeps_a_custom_path_and_both_proxy_spellings() {
+        // The login-shell dump is the fidelity source. A non-standard install
+        // directory and the upper/lower-case proxy spellings tools actually
+        // read must survive verbatim; case-folding either one would silently
+        // route an agent around the user's proxy.
+        let script = format!(
+            "printf '\\n%s\\n' '{CAPTURE_BEGIN}'; \
+             printf 'PATH=%s\\n' '/opt/custom-agent/bin:/usr/bin:/bin'; \
+             printf 'HTTP_PROXY=%s\\n' 'http://127.0.0.1:7890'; \
+             printf 'http_proxy=%s\\n' 'http://127.0.0.1:7891'; \
+             printf 'NO_PROXY=%s\\n' 'localhost,127.0.0.1,.internal'; \
+             printf 'https_proxy=%s\\n' 'http://127.0.0.1:7892'; \
+             printf '%s\\n' '{CAPTURE_END}'"
+        );
+        let mut command = Command::new("sh");
+        command.args(["-c", &script]);
+        let output =
+            run_bounded_capture(&mut command, CAPTURE_TIMEOUT, CAPTURE_MAX_OUTPUT_BYTES).unwrap();
+        assert!(!output.timed_out);
+        assert!(!output.truncated);
+        let vars = parse_environment_block(
+            &String::from_utf8_lossy(&output.stdout),
+            CAPTURE_BEGIN,
+            CAPTURE_END,
+        )
+        .unwrap();
+        assert_eq!(
+            vars.get("PATH").map(String::as_str),
+            Some("/opt/custom-agent/bin:/usr/bin:/bin")
+        );
+        assert_eq!(
+            vars.get("HTTP_PROXY").map(String::as_str),
+            Some("http://127.0.0.1:7890")
+        );
+        assert_eq!(
+            vars.get("http_proxy").map(String::as_str),
+            Some("http://127.0.0.1:7891")
+        );
+        assert_eq!(
+            vars.get("https_proxy").map(String::as_str),
+            Some("http://127.0.0.1:7892")
+        );
+        assert_eq!(
+            vars.get("NO_PROXY").map(String::as_str),
+            Some("localhost,127.0.0.1,.internal")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bounded_capture_keeps_the_config_roots_discovery_resolves_against() {
+        // Agents keep their native configuration (TOML, YAML, JSON) under
+        // roots the user's shell exports. The capture is the fidelity
+        // source, so those roots must survive verbatim; HostRoots expands
+        // `{xdg_config}`/`{xdg_data}` from exactly these names.
+        let script = format!(
+            "printf '\\n%s\\n' '{CAPTURE_BEGIN}'; \
+             printf 'XDG_CONFIG_HOME=%s\\n' '/opt/custom-config'; \
+             printf 'XDG_DATA_HOME=%s\\n' '/opt/custom-data'; \
+             printf 'HOME=%s\\n' '/home/fixture-user'; \
+             printf '%s\\n' '{CAPTURE_END}'"
+        );
+        let mut command = Command::new("sh");
+        command.args(["-c", &script]);
+        let output =
+            run_bounded_capture(&mut command, CAPTURE_TIMEOUT, CAPTURE_MAX_OUTPUT_BYTES).unwrap();
+        assert!(!output.timed_out);
+        assert!(!output.truncated);
+        let vars = parse_environment_block(
+            &String::from_utf8_lossy(&output.stdout),
+            CAPTURE_BEGIN,
+            CAPTURE_END,
+        )
+        .unwrap();
+        assert_eq!(
+            vars.get("XDG_CONFIG_HOME").map(String::as_str),
+            Some("/opt/custom-config")
+        );
+        assert_eq!(
+            vars.get("XDG_DATA_HOME").map(String::as_str),
+            Some("/opt/custom-data")
+        );
+        assert_eq!(
+            vars.get("HOME").map(String::as_str),
+            Some("/home/fixture-user")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pinned_snapshot_resolves_a_custom_path_binary_and_carries_its_proxies() {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+        use std::path::Path;
+
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        let dir = std::env::temp_dir().join(format!(
+            "a4aa-hostenv-custom-{}-{}",
+            std::process::id(),
+            stamp.subsec_nanos()
+        ));
+        let bin = dir.join("nonstandard").join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let tool = bin.join("a4aa-fixture-tool");
+        fs::write(
+            &tool,
+            "#!/bin/sh\nprintf 'https_proxy=%s\\nHTTPS_PROXY=%s\\nno_proxy=%s\\n' \
+             \"$https_proxy\" \"$HTTPS_PROXY\" \"$NO_PROXY\"\n",
+        )
+        .unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let path = std::env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")])
+            .unwrap();
+        let _pin = pin_process_env_snapshot_for_testing(&[
+            ("PATH", path.to_str().unwrap()),
+            ("HTTPS_PROXY", "http://127.0.0.1:7890"),
+            ("https_proxy", "http://127.0.0.1:7891"),
+            ("NO_PROXY", "localhost,127.0.0.1"),
+        ]);
+        // The child is launched by absolute path, then resolves the fixture
+        // tool through the inherited snapshot PATH: both the custom install
+        // directory and the proxy variables must reach the agent process.
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "a4aa-fixture-tool"]);
+        apply_to_command(&mut command);
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "fixture tool failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            "https_proxy=http://127.0.0.1:7891\n\
+             HTTPS_PROXY=http://127.0.0.1:7890\n\
+             no_proxy=localhost,127.0.0.1\n"
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn pinned_snapshot_steers_search_path_to_the_custom_binary_dir() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        let dir = std::env::temp_dir().join(format!(
+            "a4aa-hostenv-search-{}-{}",
+            std::process::id(),
+            stamp.subsec_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = std::env::join_paths([dir.as_path()]).unwrap();
+        let _pin = pin_process_env_snapshot_for_testing(&[("PATH", path.to_str().unwrap())]);
+
+        let dirs = search_path_dirs();
+        assert_eq!(dirs.first(), Some(&dir));
+        assert_eq!(dirs.iter().filter(|entry| *entry == &dir).count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -172,6 +172,41 @@ pub fn classify_refusal(text: &str) -> Option<(FailureClass, Option<u64>)> {
     Some((failure_class, retry_after_ms(&text)))
 }
 
+/// Build the typed failure a lane reports for a classified refusal.
+///
+/// Every lane maps provider refusals through this one function, so a
+/// refusal can never reach a host without its [`FailureClass`] and the
+/// provider's printed `Retry-After` delay. `capacity_code` names quota,
+/// rate-limit and model-overload refusals; `auth_code` names credential
+/// refusals.
+///
+/// `served` carries the turn's own evidence: an explicit refusal arriving
+/// before any output is an admission rejection — nothing ran, so custody
+/// may replay the request on the next candidate. A refusal after streamed
+/// work cannot prove nothing billable ran, so it stays uncertain-effect.
+/// Returns `None` when the text names no structured refusal.
+pub(crate) fn refusal_failure(
+    text: &str,
+    stage: &'static str,
+    capacity_code: &'static str,
+    auth_code: &'static str,
+    served: bool,
+) -> Option<AdapterError> {
+    let (failure_class, retry_after_ms) = classify_refusal(text)?;
+    let code = match failure_class {
+        FailureClass::AuthExpired => auth_code,
+        _ => capacity_code,
+    };
+    let mut failure = if served {
+        AdapterError::uncertain(code, stage)
+    } else {
+        AdapterError::retryable(code, stage)
+    };
+    failure.failure_class = Some(failure_class);
+    failure.retry_after_ms = retry_after_ms;
+    Some(failure)
+}
+
 /// Whether agent output or a protocol error names a quota, capacity or
 /// model-availability refusal. A refusal is failover-eligible but not a
 /// proven non-effect — text matching cannot tell whether billable work
@@ -569,6 +604,58 @@ mod tests {
             .with_refusal("unclassified protocol failure");
         assert_eq!(untouched.failure_class, None);
         assert_eq!(untouched.retry_after_ms, None);
+    }
+
+    #[test]
+    fn refusal_failure_attaches_class_and_delay_every_time() {
+        let error = refusal_failure(
+            "429 Too Many Requests; retry-after: 30",
+            "lane/turn",
+            "lane_capacity",
+            "lane_auth",
+            false,
+        )
+        .expect("rate limit is a refusal");
+        assert_eq!(error.code, "lane_capacity");
+        assert_eq!(error.failure_class, Some(FailureClass::RateLimited));
+        assert_eq!(error.retry_after_ms, Some(30_000));
+        assert!(error.retryable);
+        assert!(!error.uncertain_effect);
+
+        let served = refusal_failure(
+            "quota exceeded",
+            "lane/turn",
+            "lane_capacity",
+            "lane_auth",
+            true,
+        )
+        .expect("quota is a refusal");
+        assert_eq!(served.code, "lane_capacity");
+        assert_eq!(served.failure_class, Some(FailureClass::QuotaExhausted));
+        assert!(served.retryable);
+        assert!(served.uncertain_effect);
+
+        let auth = refusal_failure(
+            "invalid api key",
+            "lane/turn",
+            "lane_capacity",
+            "lane_auth",
+            false,
+        )
+        .expect("auth failure is a refusal");
+        assert_eq!(auth.code, "lane_auth");
+        assert_eq!(auth.failure_class, Some(FailureClass::AuthExpired));
+
+        assert_eq!(
+            refusal_failure(
+                "the agent answered normally",
+                "lane/turn",
+                "lane_capacity",
+                "lane_auth",
+                false,
+            ),
+            None
+        );
     }
 
     #[test]

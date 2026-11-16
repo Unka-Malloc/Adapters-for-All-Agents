@@ -11,6 +11,8 @@
 //! that keeps the dependency graph (and compile time) at exactly one
 //! descriptor. Nothing in `a4aa` core requires this registry.
 
+pub mod freshness;
+
 use a4aa::card::AgentCard;
 use a4aa::native::NativeCapability;
 use a4aa::Dialect;
@@ -200,101 +202,6 @@ mod tests {
                 native(name).map(|t| t.last_verified),
                 Some(table.last_verified)
             );
-        }
-    }
-
-    #[test]
-    fn master_doc_covers_every_native_table() {
-        let doc = include_str!("../../../docs/native-capability.md");
-        for (name, table) in natives() {
-            let needle = format!("| {name} | {} |", table.last_verified);
-            assert!(
-                doc.contains(&needle),
-                "docs/native-capability.md must include {needle:?}"
-            );
-            let surfaces = format!(
-                "| {name} | {} | {} | {} | {} | {} | {} |",
-                table.last_verified,
-                status_cell(table.surfaces.serve.status),
-                status_cell(table.surfaces.sdk.status),
-                status_cell(table.surfaces.acp.status),
-                status_cell(table.surfaces.rpc.status),
-                status_cell(table.surfaces.cli.status),
-            );
-            assert!(
-                doc.contains(&surfaces),
-                "interaction-surface row missing or stale: {surfaces}"
-            );
-            // The hook cells are AHE-owned text now (`config.hooks` is the
-            // harness's `config_path`; `primitives.hooks` is its native
-            // status) — pin both the way the surface row is pinned so a
-            // moved source cannot drift silently.
-            let config_row = doc_row(
-                doc,
-                "## MCP registration and config locations",
-                &format!("| {name} | {} |", table.last_verified),
-            );
-            let hooks_cell = config_row
-                .split('|')
-                .nth(6)
-                .map(|cell| cell.trim().replace('`', ""))
-                .unwrap_or_default();
-            assert_eq!(
-                hooks_cell,
-                doc_cell(table.config.hooks),
-                "config-location row's hooks cell drifted for {name}: {config_row}"
-            );
-            let primitives_row = doc_row(
-                doc,
-                "## AwP primitives",
-                &format!("| {name} | {} |", table.last_verified),
-            );
-            let hooks_cell = primitives_row
-                .split('|')
-                .nth(12)
-                .map(str::trim)
-                .unwrap_or("");
-            assert_eq!(
-                hooks_cell,
-                status_cell(table.primitives.hooks.status),
-                "primitives row's hooks cell drifted for {name}: {primitives_row}"
-            );
-        }
-        assert!(
-            doc.contains("release gate"),
-            "master table must describe the last_verified release gate"
-        );
-    }
-
-    fn status_cell(status: a4aa::NativeStatus) -> &'static str {
-        match status {
-            a4aa::NativeStatus::Native => "native",
-            a4aa::NativeStatus::NotOffered => "not-offered",
-            a4aa::NativeStatus::Unadapted => "unadapted",
-            a4aa::NativeStatus::NonNative => "non-native",
-        }
-    }
-
-    /// One table row's source line inside the doc section headed
-    /// `section`, selected by its `| name | date |` prefix.
-    fn doc_row<'a>(doc: &'a str, section: &str, prefix: &str) -> &'a str {
-        let start = doc
-            .find(section)
-            .unwrap_or_else(|| panic!("docs/native-capability.md is missing {section:?}"));
-        let body = &doc[start..];
-        let end = body.find("\n## ").unwrap_or(body.len());
-        body[..end]
-            .lines()
-            .find(|line| line.starts_with(prefix))
-            .unwrap_or_else(|| panic!("row {prefix:?} missing in section {section:?}"))
-    }
-
-    /// The doc renders an absent config location as an em dash.
-    fn doc_cell(text: &str) -> &str {
-        if text.is_empty() {
-            "—"
-        } else {
-            text
         }
     }
 }

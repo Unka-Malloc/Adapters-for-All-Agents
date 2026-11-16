@@ -980,21 +980,26 @@ impl RpcState {
                 // provider could not serve) settles as a failure, not an
                 // empty completed turn — custody can then fail the chain
                 // over to a live candidate.
-                if let Some(failure) = failure {
+                if let Some(text) = failure {
                     let served = self.served();
-                    let code = if crate::error::quota_or_capacity_refusal(&failure) {
-                        "agent_quota_exhausted"
-                    } else {
-                        "agent_turn_failed"
-                    };
+                    // Every structured refusal goes through the shared
+                    // classifier, which attaches the FailureClass and any
+                    // printed Retry-After. Unclassified turn failures keep
+                    // their lane-specific code.
+                    if let Some(failure) = crate::error::refusal_failure(
+                        &text,
+                        "session/prompt",
+                        "agent_quota_exhausted",
+                        "agent_auth_required",
+                        served,
+                    ) {
+                        return Err(failure.with_detail(text));
+                    }
+                    let code = "agent_turn_failed";
                     return Err(if served {
-                        AdapterError::uncertain(code, "session/prompt")
-                            .with_refusal(&failure)
-                            .with_detail(failure)
+                        AdapterError::uncertain(code, "session/prompt").with_detail(text)
                     } else {
-                        AdapterError::retryable(code, "session/prompt")
-                            .with_refusal(&failure)
-                            .with_detail(failure)
+                        AdapterError::retryable(code, "session/prompt").with_detail(text)
                     });
                 }
                 return Ok(TurnOutcome {
@@ -1219,30 +1224,32 @@ fn scoped_session_id(resume: Option<&str>) -> String {
 
 fn call_failure(failure: CallFailure, served: bool) -> AdapterError {
     match failure {
-        // `served` carries the turn's own evidence: an explicit quota or
-        // capacity refusal answering before any turn output is an
-        // admission rejection — nothing ran, so custody may replay it on
-        // the next candidate. A refusal after streamed output cannot
-        // prove no billable work ran, so it stays uncertain-effect.
-        CallFailure::Remote(error) if crate::error::quota_or_capacity_refusal(&error.message) => {
+        // Every structured refusal is mapped through the shared classifier
+        // before the generic remote-error fallback, so a lane can never
+        // drop the FailureClass or the provider's Retry-After.
+        //
+        // `served` carries the turn's own evidence: an explicit refusal
+        // answering before any turn output is an admission rejection —
+        // nothing ran, so custody may replay it on the next candidate. A
+        // refusal after streamed output cannot prove no billable work ran,
+        // so it stays uncertain-effect.
+        CallFailure::Remote(error) => {
             let detail = format!("{} ({})", error.message, error.code);
-            if served {
-                AdapterError::uncertain("agent_quota_exhausted", "rpc/call")
-                    .with_refusal(&error.message)
-                    .with_detail(detail)
-            } else {
-                AdapterError::retryable("agent_quota_exhausted", "rpc/call")
-                    .with_refusal(&error.message)
-                    .with_detail(detail)
+            if let Some(failure) = crate::error::refusal_failure(
+                &error.message,
+                "rpc/call",
+                "agent_quota_exhausted",
+                "agent_auth_required",
+                served,
+            ) {
+                return failure.with_detail(detail);
             }
+            if crate::error::session_not_found_refusal(&error.message) {
+                return AdapterError::permanent("agent_session_not_found", "rpc/call")
+                    .with_detail(detail);
+            }
+            AdapterError::permanent("agent_remote_error", "rpc/call").with_detail(detail)
         }
-        CallFailure::Remote(error) if crate::error::session_not_found_refusal(&error.message) => {
-            AdapterError::permanent("agent_session_not_found", "rpc/call")
-                .with_detail(format!("{} ({})", error.message, error.code))
-        }
-        CallFailure::Remote(error) => AdapterError::permanent("agent_remote_error", "rpc/call")
-            .with_refusal(&error.message)
-            .with_detail(format!("{} ({})", error.message, error.code)),
         CallFailure::Transport(reason) => {
             AdapterError::uncertain("agent_transport_failed", "rpc/call").with_detail(reason)
         }
@@ -1402,6 +1409,7 @@ mod completion_budget_tests {
 #[cfg(test)]
 mod call_failure_tests {
     use super::*;
+    use crate::error::FailureClass;
     use crate::rpc::{CallFailure, RpcErrorObject};
 
     #[test]
@@ -1420,14 +1428,46 @@ mod call_failure_tests {
         // replays the request on the next candidate.
         let error = refusal(false);
         assert_eq!(error.code, "agent_quota_exhausted");
+        assert_eq!(error.failure_class, Some(FailureClass::QuotaExhausted));
         assert!(error.retryable);
         assert!(!error.uncertain_effect);
         // Answered after streamed output: billable work may already have
         // run, so the effect stays uncertain and replay is refused.
         let error = refusal(true);
         assert_eq!(error.code, "agent_quota_exhausted");
+        assert_eq!(error.failure_class, Some(FailureClass::QuotaExhausted));
         assert!(error.retryable);
         assert!(error.uncertain_effect);
+    }
+
+    #[test]
+    fn remote_refusal_carries_the_retry_delay() {
+        let error = call_failure(
+            CallFailure::Remote(RpcErrorObject {
+                code: -32000,
+                message: "429 Too Many Requests; retry-after: 12".into(),
+                data: None,
+            }),
+            false,
+        );
+        assert_eq!(error.code, "agent_quota_exhausted");
+        assert_eq!(error.failure_class, Some(FailureClass::RateLimited));
+        assert_eq!(error.retry_after_ms, Some(12_000));
+        assert!(error.retryable);
+    }
+
+    #[test]
+    fn remote_auth_refusal_is_auth_expired() {
+        let error = call_failure(
+            CallFailure::Remote(RpcErrorObject {
+                code: -32000,
+                message: "invalid api key".into(),
+                data: None,
+            }),
+            false,
+        );
+        assert_eq!(error.code, "agent_auth_required");
+        assert_eq!(error.failure_class, Some(FailureClass::AuthExpired));
     }
 
     #[test]
@@ -1441,6 +1481,7 @@ mod call_failure_tests {
             false,
         );
         assert_eq!(error.code, "agent_remote_error");
+        assert_eq!(error.failure_class, None);
         assert!(!error.retryable);
     }
 }

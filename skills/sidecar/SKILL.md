@@ -39,5 +39,8 @@ is `docs/sidecar-protocol.md` in the source repository.
   inert `INHERITED_ENV` allowlist plus resolved literals; `secret`
   references are refused and `InheritAll` crosses the wire only under the
   launcher's `--trust-host-env` opt-in.
-- Max frame is 64 MiB plus terminator slack; oversized or malformed lines
-  surface as protocol errors while the stream continues.
+- Frame limits are per direction and are not interchangeable: the
+  host→sidecar ingress cap is far smaller than the agent-payload ceiling the
+  sidecar forwards upstream. The authoritative numbers and the terminal
+  behaviour of a malformed line live only in `docs/sidecar-protocol.md` —
+  read them there rather than assuming a recovery path.

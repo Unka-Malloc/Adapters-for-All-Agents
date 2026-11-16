@@ -1155,6 +1155,122 @@ mod tests {
         );
     }
 
+    fn custom_install_manifest() -> ScanManifest {
+        ScanManifest {
+            schema_version: "fixture.v1".to_string(),
+            deny: DenySpec::standard(),
+            binaries: Vec::new(),
+            agents: vec![AgentScanPaths {
+                id: "vendor".to_string(),
+                binary_names: vec!["vendor-agent".to_string()],
+                binaries: vec![
+                    PathEntry {
+                        path: "{home}/.local/opt/vendor/bin".to_string(),
+                        oses: vec![],
+                    },
+                    PathEntry {
+                        path: "{portable}/vendor/bin".to_string(),
+                        oses: vec!["macos".to_string()],
+                    },
+                ],
+                ..AgentScanPaths::default()
+            }],
+        }
+    }
+
+    fn scratch_dir(label: &str) -> PathBuf {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        std::env::temp_dir().join(format!(
+            "a4aa-{label}-{}-{}",
+            std::process::id(),
+            stamp.subsec_nanos()
+        ))
+    }
+
+    #[test]
+    fn custom_nonstandard_install_dirs_are_scanned_in_declared_order() {
+        let manifest = custom_install_manifest();
+        let home = scratch_dir("scan-custom-install");
+        let mut roots = HostRoots::from_home(&home);
+        roots
+            .extra
+            .insert("portable".to_string(), home.join("portable-root"));
+        let first = home.join(".local/opt/vendor/bin");
+        let second = roots.extra["portable"].join("vendor/bin");
+        for dir in [&first, &second] {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join("vendor-agent"), "synthetic").unwrap();
+        }
+
+        let dirs = manifest.binary_dirs("macos", &roots);
+        assert_eq!(dirs, vec![first.clone(), second.clone()]);
+        let found = manifest
+            .find_binary_in_dirs(&["vendor-agent"], &dirs)
+            .unwrap();
+        // Declared order is the resolution order: the first install wins.
+        assert_eq!(found, first.join("vendor-agent"));
+        assert!(manifest.admitted_scan_path(&found, "macos", &roots));
+        assert!(manifest.probe_is_file(&found, "macos", &roots));
+
+        // An OS-filtered custom dir is not part of another platform's space.
+        let linux_dirs = manifest.binary_dirs("linux", &roots);
+        assert!(linux_dirs.contains(&first));
+        assert!(!linux_dirs.contains(&second));
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_custom_install_dir_inside_a_personal_root_is_never_scanned() {
+        let manifest = ScanManifest {
+            schema_version: "fixture.v1".to_string(),
+            deny: DenySpec::standard(),
+            binaries: Vec::new(),
+            agents: vec![AgentScanPaths {
+                id: "vendor".to_string(),
+                binary_names: vec!["vendor-agent".to_string()],
+                binaries: vec![PathEntry {
+                    path: "{home}/Documents/vendor/bin".to_string(),
+                    oses: vec![],
+                }],
+                ..AgentScanPaths::default()
+            }],
+        };
+        let home = scratch_dir("scan-denied-install");
+        let denied_dir = home.join("Documents").join("vendor").join("bin");
+        fs::create_dir_all(&denied_dir).unwrap();
+        fs::write(denied_dir.join("vendor-agent"), "synthetic").unwrap();
+        let roots = HostRoots::from_home(&home);
+
+        assert!(manifest.denied(&denied_dir, Some(&home)));
+        assert!(!manifest.binary_dirs("macos", &roots).contains(&denied_dir));
+        assert!(!manifest.admitted_scan_path(&denied_dir.join("vendor-agent"), "macos", &roots));
+        // `find_binary_in_dirs` resolves denial against the real user home
+        // (the scan space itself is already filtered), so the fixture home's
+        // exclusion is asserted through the roots-based calls above.
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn undeclared_custom_install_paths_are_not_admitted() {
+        let manifest = fixture_manifest();
+        let home = scratch_dir("scan-undeclared-install");
+        let tools = home.join("tools").join("bin");
+        fs::create_dir_all(&tools).unwrap();
+        let binary = tools.join("claude");
+        fs::write(&binary, "synthetic").unwrap();
+        let roots = HostRoots::from_home(&home);
+
+        // The file exists, but no manifest entry declares the location: an
+        // allowlisted scan states nothing about it.
+        assert!(binary.is_file());
+        assert!(!manifest.admitted_scan_path(&binary, "macos", &roots));
+        assert!(!manifest.probe_exists(&binary, "macos", &roots));
+        assert!(!manifest.probe_is_file(&binary, "macos", &roots));
+        let _ = fs::remove_dir_all(&home);
+    }
+
     #[test]
     fn windows_package_manager_dirs_are_listed() {
         let manifest = fixture_manifest();

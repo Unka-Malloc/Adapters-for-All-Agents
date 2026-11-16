@@ -712,10 +712,12 @@ impl CliLane {
         };
         let succeeded = exit.is_some_and(|status| status.success());
         if !succeeded {
-            // The child's own error text names quota, capacity and model
-            // refusals a flattened "error" stop reason would lose: surface
-            // them as a typed failure so custody can fail over to another
-            // candidate instead of retrying in place. Exit can race the
+            // The child's own error text names quota, rate-limit,
+            // model-overload and credential refusals a flattened "error"
+            // stop reason would lose: surface them as a typed failure so
+            // custody can fail over to another candidate instead of
+            // retrying in place. The shared classifier attaches the
+            // FailureClass and any printed Retry-After. Exit can race the
             // drain task — join it first so the final refusal line is in
             // the snapshot, not still in flight.
             if let Some(drain) = stderr_drain {
@@ -723,29 +725,26 @@ impl CliLane {
             }
             let tail = stderr_tail.text();
             let haystack = format!("{tail}\n{}", state.output);
-            if crate::error::quota_or_capacity_refusal(&haystack) {
+            // Any stdout the child produced before the refusal may reflect
+            // billable work — the effect stays uncertain. A refusal in
+            // stderr alone with empty stdout is an admission rejection:
+            // nothing ran, so custody may replay the request on the next
+            // candidate.
+            let served = state.result_text.is_some() || !state.output.trim().is_empty();
+            if let Some(failure) = crate::error::refusal_failure(
+                &haystack,
+                "cli/turn",
+                "agent_quota_exhausted",
+                "agent_auth_required",
+                served,
+            ) {
                 let detail = tail
                     .lines()
                     .rev()
                     .find(|line| !line.trim().is_empty())
                     .map(str::trim)
                     .unwrap_or("child exited non-zero");
-                // Any stdout the child produced before the refusal may
-                // reflect billable work — the effect stays uncertain. A
-                // refusal in stderr alone with empty stdout is an
-                // admission rejection: nothing ran, so custody may replay
-                // the request on the next candidate.
-                return Err(
-                    if state.result_text.is_some() || !state.output.trim().is_empty() {
-                        AdapterError::uncertain("agent_quota_exhausted", "cli/turn")
-                            .with_refusal(&haystack)
-                            .with_detail(detail.to_string())
-                    } else {
-                        AdapterError::retryable("agent_quota_exhausted", "cli/turn")
-                            .with_refusal(&haystack)
-                            .with_detail(detail.to_string())
-                    },
-                );
+                return Err(failure.with_detail(detail.to_string()));
             }
             if crate::error::session_not_found_refusal(&haystack) {
                 let detail = tail

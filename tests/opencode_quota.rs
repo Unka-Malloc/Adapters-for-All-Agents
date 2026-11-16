@@ -11,8 +11,7 @@
 
 use serde_json::Value;
 
-const SYNTHETIC: &str =
-    include_str!("../crates/a4aa-opencode/tests/fixtures/opencode-quota-refusal-synthetic.json");
+const SYNTHETIC: &str = include_str!("fixtures/opencode-quota-refusal-synthetic.json");
 const RECORDED_ACP: &str = include_str!("fixtures/opencode-acp-quota-refusal.json");
 
 #[test]
