@@ -21,6 +21,7 @@ dependencies = [
  "async-trait",
  "command-group",
  "libc",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
@@ -77,7 +78,7 @@ dependencies = [
 
 [[package]]
 name = "a4aa-devin"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "a4aa",
  "tokio",
@@ -120,9 +121,10 @@ dependencies = [
 
 [[package]]
 name = "a4aa-factory"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "a4aa",
+ "tempfile",
 ]
 
 [[package]]

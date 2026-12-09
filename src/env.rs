@@ -90,6 +90,34 @@ impl Default for EnvPolicy {
     }
 }
 
+impl EnvPolicy {
+    /// Local one-shot launch: overlay the login shell only under the
+    /// explicit fidelity grant. Policy entries always win over the snapshot.
+    pub(crate) async fn for_local_launch(mut self) -> crate::Result<Self> {
+        if let Self::InheritAll { set } = &mut self {
+            let snapshot = tokio::task::spawn_blocking(crate::hostenv::snapshot)
+                .await
+                .map_err(|_| {
+                    crate::AdapterError::permanent("agent_env_source_unavailable", "env/login")
+                })?;
+            for value in set.values_mut() {
+                if let EnvValue::Source(EnvSource::HostEnv { host_env }) = value {
+                    if let Some(resolved) = snapshot.get(host_env) {
+                        *value = EnvValue::Literal(resolved.clone());
+                    }
+                }
+            }
+            for (key, value) in snapshot {
+                if inheritable_host_binding(key) && inheritable_temp_dir(key, value.as_ref()) {
+                    set.entry(key.clone())
+                        .or_insert_with(|| EnvValue::Literal(value.clone()));
+                }
+            }
+        }
+        Ok(self)
+    }
+}
+
 /// Temp-directory variable names a verbatim inherit may carry.
 const TEMP_DIR_VARS: &[&str] = &["TMPDIR", "TMP", "TEMP"];
 
@@ -100,7 +128,7 @@ const TEMP_DIR_VARS: &[&str] = &["TMPDIR", "TMP", "TEMP"];
 /// number resolves it against an unrelated object. Mechanical inheritance
 /// drops the spelling instead of propagating a value the child cannot use;
 /// a host that genuinely means it declares an explicit `set` entry.
-fn inheritable_temp_dir(key: &str, value: &OsString) -> bool {
+fn inheritable_temp_dir(key: &str, value: &std::ffi::OsStr) -> bool {
     if !TEMP_DIR_VARS.contains(&key) {
         return true;
     }

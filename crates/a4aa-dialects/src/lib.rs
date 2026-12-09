@@ -88,6 +88,22 @@ pub fn card(name: &str) -> Option<&'static AgentCard> {
     CARDS.iter().find(|(n, _)| *n == name).map(|(_, c)| *c)
 }
 
+/// Resolve a published card id or its established CLI target spelling.
+/// The returned spec is sanitized; host inheritance requires a separate
+/// explicit grant through the returned card.
+pub fn by_id_or_alias(id: &str) -> Option<(&'static AgentCard, a4aa::AgentSpec, &'static Dialect)> {
+    let card = card(match id {
+        "claude-code" => "claude",
+        "deepseek-harness" => "dsh",
+        "kilo-code" => "kilocode",
+        "kimi-code" => "kimicode",
+        "command-code" => "commandcode",
+        "open-claw" => "openclaw",
+        canonical => canonical,
+    })?;
+    Some((card, card.spec(), card.dialect))
+}
+
 /// Every published `(name, card)` pair.
 pub fn cards() -> impl Iterator<Item = (&'static str, &'static AgentCard)> {
     CARDS.iter().copied()
@@ -127,6 +143,32 @@ pub fn natives() -> impl Iterator<Item = (&'static str, &'static NativeCapabilit
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn target_aliases_and_canonical_ids_resolve_the_same_sanitized_card() {
+        for (id, expected) in cards().chain(
+            [
+                ("claude-code", "claude"),
+                ("deepseek-harness", "dsh"),
+                ("kilo-code", "kilocode"),
+                ("kimi-code", "kimicode"),
+                ("command-code", "commandcode"),
+                ("open-claw", "openclaw"),
+            ]
+            .map(|(alias, canonical)| (alias, card(canonical).unwrap())),
+        ) {
+            let (card, spec, dialect) = by_id_or_alias(id).unwrap();
+            assert!(std::ptr::eq(card, expected));
+            assert_eq!(spec, expected.spec());
+            assert!(matches!(
+                spec.command.env,
+                a4aa::EnvPolicy::Sanitized { .. }
+            ));
+            assert!(std::ptr::eq(dialect, expected.dialect));
+        }
+        assert!(by_id_or_alias("generic").is_none());
+        assert!(by_id_or_alias("unregistered-agent").is_none());
+    }
 
     #[test]
     fn lookup_returns_the_adapter_crate_descriptor() {

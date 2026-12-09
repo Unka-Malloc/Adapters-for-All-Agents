@@ -41,6 +41,8 @@
 pub mod adapter;
 pub mod bounds;
 pub mod card;
+pub mod catalog;
+pub mod cli_turn;
 pub mod dialect;
 pub mod discovery;
 pub mod env;
@@ -58,6 +60,7 @@ pub mod route;
 pub mod rpc;
 pub mod runtime;
 pub mod supervision;
+mod sync_bridge;
 mod template;
 pub mod transport;
 
@@ -70,6 +73,8 @@ pub use card::{
     OsPath, RpcCallDecl, RpcMcpDecl, RpcSurface, StoreKind, TranscriptUsage, UsageSurface,
     UsageTemporality,
 };
+pub use catalog::{probe_model_catalog, probe_model_catalog_blocking, ModelProbe};
+pub use cli_turn::{run_cli_turn, run_cli_turn_async, CliTurn, CliTurnOutcome};
 pub use dialect::{
     adapt, CommandSurface, Dialect, ExtensionKind, HookSurface, McpSurface, PermissionSurface,
     PluginSurface, SubagentSurface, Target,

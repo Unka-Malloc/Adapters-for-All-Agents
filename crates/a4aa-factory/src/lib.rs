@@ -10,6 +10,7 @@
 //!
 //! [`Dialect::adapt`]: a4aa::Dialect::adapt
 
+pub mod models;
 mod native;
 
 use a4aa::card::{
