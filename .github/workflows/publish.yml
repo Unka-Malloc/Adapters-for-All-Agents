@@ -1,25 +1,97 @@
 name: Publish
 
-# Runs the default-branch copy of this file after Verify succeeds for a pushed
-# `<crate>-v<version>` tag, so a tagged commit can never supply the workflow
-# that receives the crates.io trusted-publishing identity.
+# crates.io does not accept workflow_run for Trusted Publishing. Protect
+# release tags with a ruleset and bind the trusted publisher to the release
+# environment: a tag push loads the workflow from the tagged revision.
 on:
-  workflow_run:
-    workflows: [Verify]
-    types: [completed]
+  push:
+    tags: ["*-v[0-9]*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to publish
+        required: true
+        type: string
 
 permissions: {}
 
 concurrency:
-  group: publish-${{ github.event.workflow_run.head_branch }}
+  group: publish-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
+  verify:
+    if: github.event_name == 'push' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+      - name: Record the source being verified
+        id: source
+        run: |
+          sha="$(git rev-parse HEAD)"
+          if [[ "$GITHUB_EVENT_NAME" == push && "$sha" != "$(git rev-parse --verify "$GITHUB_SHA^{commit}")" ]]; then
+            echo "::error::release tag changed since the push"
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Rust toolchain
+        run: rustup component add rustfmt clippy
+      - name: Verify
+        run: ./scripts/verify.sh
+      - name: Verify unpacked package tests compile
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          metadata="$(cargo metadata --locked --no-deps --format-version 1)"
+          tmp="$(mktemp -d /tmp/a4aa-package.XXXXXXXX)"
+          trap 'rm -rf -- "$tmp"' EXIT
+
+          check_package() {
+            local crate="$1" version archive
+            cargo package --locked -p "$crate" --no-verify
+            version="$(jq -er --arg crate "$crate" \
+              '.packages[] | select(.name == $crate) | .version' <<< "$metadata")"
+            archive="$(jq -er '.target_directory' <<< "$metadata")/package/${crate}-${version}.crate"
+            tar -xzf "$archive" -C "$tmp"
+            (cd "$tmp/${crate}-${version}" && cargo test --no-run)
+          }
+
+          check_package a4aa
+          if [[ "${TAG:-}" != a4aa-dialects-v* ]]; then
+            # Resolve through crates.io without workspace paths or patches.
+            mkdir -p "$tmp/probe/src"
+            touch "$tmp/probe/src/lib.rs"
+            {
+              printf '[package]\nname = "a4aa-registry-probe"\nversion = "0.0.0"\nedition = "2021"\n[dependencies]\n'
+              jq -r '.packages[] | select(.name == "a4aa-dialects") | .dependencies[]
+                | select(.name | startswith("a4aa"))
+                | "\(.name) = \(.req | @json)"' <<< "$metadata"
+            } > "$tmp/probe/Cargo.toml"
+            if ! (cd "$tmp/probe" && cargo generate-lockfile) > "$tmp/probe.log" 2>&1; then
+              cat "$tmp/probe.log"
+              if grep -Eq "^error: (failed to select a version for the requirement|no matching package named) \`a4aa(-[a-z0-9-]+)?[ =\`]" "$tmp/probe.log"; then
+                echo "Skipping unpacked crates.io resolution for a4aa-dialects: an a4aa dependency version is not available yet; ./scripts/verify.sh already tested it in the workspace."
+                exit 0
+              fi
+              exit 1
+            fi
+          fi
+          check_package a4aa-dialects
+      - name: Package the tagged crate
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: cargo package --locked -p "${TAG%-v*}"
+
   publish:
-    if: >-
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push' &&
-      contains(github.event.workflow_run.head_branch, '-v')
+    needs: [verify]
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -37,27 +109,36 @@ jobs:
           mkdir -p "$RUNNER_TEMP/cargo-home" "$RUNNER_TEMP/publish"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
           fetch-depth: 0
           persist-credentials: false
       - name: Bind the tag to reviewed default-branch source
         id: crate
         working-directory: ${{ runner.temp }}/publish
         env:
-          TAG: ${{ github.event.workflow_run.head_branch }}
-          SHA: ${{ github.event.workflow_run.head_sha }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+          VERIFIED_SHA: ${{ needs.verify.outputs.sha }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           RUSTUP_TOOLCHAIN: 1.95.0
           CARGO_HOME: ${{ runner.temp }}/cargo-home
         run: |
           set -euo pipefail
-          case "$TAG" in
-            *[!A-Za-z0-9._-]*) echo "::error::unexpected tag name"; exit 1 ;;
-          esac
+          if [[ ! "$TAG" =~ ^[A-Za-z0-9_-]+-v[0-9][A-Za-z0-9.+-]*$ ]]; then
+            echo "::error::unexpected release tag name"
+            exit 1
+          fi
           repo="$GITHUB_WORKSPACE"
+          sha="$(git -C "$repo" rev-parse HEAD)"
           git -C "$repo" fetch --no-tags origin "+refs/tags/$TAG:refs/tags/$TAG" "+refs/heads/$DEFAULT_BRANCH:refs/remotes/origin/$DEFAULT_BRANCH"
-          test "$(git -C "$repo" rev-parse "refs/tags/$TAG^{commit}")" = "$SHA"
-          git -C "$repo" merge-base --is-ancestor "$SHA" "refs/remotes/origin/$DEFAULT_BRANCH"
+          tag_sha="$(git -C "$repo" rev-parse "refs/tags/$TAG^{commit}")"
+          if ! { test "$sha" = "$VERIFIED_SHA" && test "$sha" = "$tag_sha"; }; then
+            echo "::error::release tag $TAG does not match the verified checkout"
+            exit 1
+          fi
+          if ! git -C "$repo" merge-base --is-ancestor "$sha" "refs/remotes/origin/$DEFAULT_BRANCH"; then
+            echo "::error::release tag $TAG is not on $DEFAULT_BRANCH"
+            exit 1
+          fi
           crate="${TAG%-v*}"
           version="${TAG##*-v}"
           actual="$(cargo metadata --no-deps --format-version 1 --manifest-path "$repo/Cargo.toml" | jq -r --arg c "$crate" '.packages[] | select(.name == $c) | .version')"

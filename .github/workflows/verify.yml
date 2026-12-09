@@ -26,17 +26,45 @@ jobs:
       # the unpacked package's tests to prove the published source is
       # self-contained instead of trusting the checkout.
       - name: Verify unpacked package tests compile
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          for crate in a4aa a4aa-dialects; do
+          metadata="$(cargo metadata --locked --no-deps --format-version 1)"
+          tmp="$(mktemp -d /tmp/a4aa-package.XXXXXXXX)"
+          trap 'rm -rf -- "$tmp"' EXIT
+
+          check_package() {
+            local crate="$1" version archive
             cargo package --locked -p "$crate" --no-verify
-            version="$(cargo metadata --no-deps --format-version 1 \
-              | jq -r --arg crate "$crate" '.packages[] | select(.name == $crate) | .version')"
-            archive="target/package/${crate}-${version}.crate"
-            unpack="$(mktemp -d)"
-            tar -xzf "$archive" -C "$unpack"
-            (cd "$unpack/${crate}-${version}" && cargo test --no-run)
-          done
+            version="$(jq -er --arg crate "$crate" \
+              '.packages[] | select(.name == $crate) | .version' <<< "$metadata")"
+            archive="$(jq -er '.target_directory' <<< "$metadata")/package/${crate}-${version}.crate"
+            tar -xzf "$archive" -C "$tmp"
+            (cd "$tmp/${crate}-${version}" && cargo test --no-run)
+          }
+
+          check_package a4aa
+          if [[ "${TAG:-}" != a4aa-dialects-v* ]]; then
+            # Resolve through crates.io without workspace paths or patches.
+            mkdir -p "$tmp/probe/src"
+            touch "$tmp/probe/src/lib.rs"
+            {
+              printf '[package]\nname = "a4aa-registry-probe"\nversion = "0.0.0"\nedition = "2021"\n[dependencies]\n'
+              jq -r '.packages[] | select(.name == "a4aa-dialects") | .dependencies[]
+                | select(.name | startswith("a4aa"))
+                | "\(.name) = \(.req | @json)"' <<< "$metadata"
+            } > "$tmp/probe/Cargo.toml"
+            if ! (cd "$tmp/probe" && cargo generate-lockfile) > "$tmp/probe.log" 2>&1; then
+              cat "$tmp/probe.log"
+              if grep -Eq "^error: (failed to select a version for the requirement|no matching package named) \`a4aa(-[a-z0-9-]+)?[ =\`]" "$tmp/probe.log"; then
+                echo "Skipping unpacked crates.io resolution for a4aa-dialects: an a4aa dependency version is not available yet; ./scripts/verify.sh already tested it in the workspace."
+                exit 0
+              fi
+              exit 1
+            fi
+          fi
+          check_package a4aa-dialects
       - name: Package the tagged crate
         if: startsWith(github.ref, 'refs/tags/')
         env:
