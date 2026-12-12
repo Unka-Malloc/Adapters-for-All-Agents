@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+Breaking relative to the published 0.5.x line: A4AA internalizes the raw
+hook, context-store and statistics vocabulary that 0.5.0 borrowed from
+sibling agent-platform crates. `ahe`, `acop` and `token-usage-detector`
+are no longer dependencies or re-exported upper layers.
+
+- `a4aa::hooks` now owns the semantic hook declaration types, hook-store
+  descriptors and deterministic artifact lowering used by `Dialect::adapt`.
+  It also defines `RawHookSurface`: config location, native event table,
+  native status and response-packet shape. Each retained `a4aa-<agent>`
+  crate publishes its own `HOOKS`/`hooks()` surface instead of resolving a
+  central harness table.
+- `a4aa::context` now owns raw context-store location and read primitives:
+  host-token expansion, root location, deterministic file enumeration,
+  JSONL decoding and text reads. Each adapter exposes `CONTEXT`/`context()`
+  projected from its card's history roots.
+- `a4aa::stats` now owns token-counter shapes, vendor-alias extraction,
+  transcript/live/hosted usage declarations and the SQLite usage schema
+  vocabulary. Each adapter exposes `STATISTICS`/`statistics()` for one-way
+  analytics consumers; A4AA itself has no dependency on analytics crates.
+- `a4aa-dialects` gains optional name lookup for the raw `context`,
+  `hooks` and `statistics` surfaces alongside its existing dialect, card
+  and native-table registry.
+- Every retained adapter crate carries raw-surface contract tests tying
+  the three surfaces back to its card and validating structural hook
+  metadata.
+
 ## 0.5.2 — 2026-11-16
 
 Core-only patch: `a4aa` is 0.5.2. The adapter family keeps its published

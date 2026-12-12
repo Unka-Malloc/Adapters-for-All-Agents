@@ -38,13 +38,41 @@ use a4aa::{AdaptationPlan, AgentSpec, ArtifactScope, Dialect, MechanismSet};
 
 pub use native::{native, NATIVE};
 
+/// The raw hook surface owned by this external agent: configuration
+/// location, native event table and response packet shape.
+pub const HOOKS: a4aa::hooks::RawHookSurface = a4aa::hooks::RawHookSurface {
+    surface: a4aa::hooks::HookSurface::Extension {
+        file: ".config/kilo/plugin/a4aa.js",
+        kind: a4aa::hooks::ExtensionKind::OpenCode,
+        map: &[
+            (a4aa::hooks::HookEvent::SessionStart, "session.created"),
+            (a4aa::hooks::HookEvent::PreToolUse, "tool.execute.before"),
+            (a4aa::hooks::HookEvent::PostToolUse, "tool.execute.after"),
+        ],
+    },
+    config_path: "{home}/.config/kilo/plugin/a4aa.js (native plugin dir)",
+    native_status: a4aa::hooks::HookNativeStatus::Native,
+    native_note: "OpenCode plugin events in .config/kilo/plugin",
+    native_events: &[
+        a4aa::hooks::native_hook_event(a4aa::hooks::HookEvent::SessionStart, "session.created"),
+        a4aa::hooks::native_hook_event(a4aa::hooks::HookEvent::PreToolUse, "tool.execute.before"),
+        a4aa::hooks::native_hook_event(a4aa::hooks::HookEvent::PostToolUse, "tool.execute.after"),
+    ],
+    response: a4aa::hooks::HookResponseFormat::OBSERVER_LOG,
+};
+
+/// The raw hook surface, matching the crate's `dialect()`/`card()`/`native()` accessors.
+pub const fn hooks() -> a4aa::hooks::RawHookSurface {
+    HOOKS
+}
+
 /// The `kilocode` dialect: Kilo plugin hooks, AGENTS.md, skills, command/agent dirs, kilo.json MCP.
 /// No permission surface: see the crate-level note on OpenCode's per-tool
 /// `permission` schema — the generic allow/deny lists are not expressible
 /// in any form the runtime enforces.
 pub const DIALECT: Dialect = Dialect {
     id: "kilocode",
-    hooks: a4aa::hooks::harnesses::KILO_CODE.surface,
+    hooks: HOOKS.surface,
     rules: Some(Target {
         scope: ArtifactScope::Project,
         path: "AGENTS.md",
@@ -139,6 +167,24 @@ pub const AGENT: AgentCard = AgentCard {
         },
     ],
 };
+/// The raw context-store surface published by this agent.
+pub const CONTEXT: a4aa::context::ContextSurface = a4aa::context::ContextSurface {
+    roots: AGENT.history,
+};
+
+/// Locate and read primitive context artifacts through this agent's raw surface.
+pub const fn context() -> a4aa::context::ContextSurface {
+    CONTEXT
+}
+
+/// The native statistics surface published for one-way analytics readers.
+pub const STATISTICS: a4aa::stats::StatisticsSurface =
+    a4aa::stats::StatisticsSurface::from_usage(AGENT.usage);
+
+/// The native statistics surface, matching the crate's other descriptor accessors.
+pub const fn statistics() -> a4aa::stats::StatisticsSurface {
+    STATISTICS
+}
 
 /// The full card, for hosts that compose over `&'static AgentCard`.
 pub const fn card() -> &'static AgentCard {
@@ -213,5 +259,34 @@ mod tests {
                 .map(|entry| entry.support),
             Some(a4aa::Support::Native)
         );
+    }
+}
+
+#[cfg(test)]
+mod raw_surface_contract_tests {
+    use super::*;
+
+    #[test]
+    fn raw_surfaces_are_structured_and_project_the_agent_card() {
+        assert_eq!(context().roots, AGENT.history);
+        assert!(!context().roots.is_empty());
+        let home = if cfg!(windows) {
+            std::path::Path::new(r"C:\a4aa-test-home")
+        } else {
+            std::path::Path::new("/a4aa-test-home")
+        };
+        for located in context().locate(home) {
+            let path = located.path.to_string_lossy();
+            assert!(located.path.is_absolute(), "unresolved context root {path}");
+            assert!(!path.contains('{'), "unexpanded root token in {path}");
+        }
+        a4aa::hooks::validate_raw_hook_surface(&hooks()).unwrap();
+        assert_eq!(statistics().live, AGENT.usage.live);
+        assert_eq!(statistics().transcript, AGENT.usage.transcript);
+        assert_eq!(statistics().hosted, AGENT.usage.hosted);
+        if let Some(spec) = statistics().sqlite_usage_spec() {
+            let spec = spec.expect("sqlite usage declaration parses");
+            assert!(context().roots.iter().any(|root| root.kind == spec.root));
+        }
     }
 }

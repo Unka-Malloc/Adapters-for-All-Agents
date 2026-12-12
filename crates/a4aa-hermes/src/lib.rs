@@ -23,10 +23,26 @@ use a4aa::{AdaptationPlan, AgentSpec, Dialect, MechanismSet};
 
 pub use native::{native, NATIVE};
 
+/// The raw hook surface owned by this external agent: configuration
+/// location, native event table and response packet shape.
+pub const HOOKS: a4aa::hooks::RawHookSurface = a4aa::hooks::RawHookSurface {
+    surface: a4aa::hooks::HookSurface::None,
+    config_path: "",
+    native_status: a4aa::hooks::HookNativeStatus::NotOffered,
+    native_note: "event-bus hooks unmapped",
+    native_events: &[],
+    response: a4aa::hooks::HookResponseFormat::NONE,
+};
+
+/// The raw hook surface, matching the crate's `dialect()`/`card()`/`native()` accessors.
+pub const fn hooks() -> a4aa::hooks::RawHookSurface {
+    HOOKS
+}
+
 /// The `hermes` dialect: Hermes skills and plugin.yaml manifests (event-bus hooks unmapped).
 pub const DIALECT: Dialect = Dialect {
     id: "hermes",
-    hooks: a4aa::hooks::harnesses::HERMES.surface,
+    hooks: HOOKS.surface,
     rules: None,
     skills_dir: Some(".hermes/skills"),
     commands: CommandSurface::None,
@@ -103,6 +119,24 @@ pub const AGENT: AgentCard = AgentCard {
         store: StoreKind::Directory,
     }],
 };
+/// The raw context-store surface published by this agent.
+pub const CONTEXT: a4aa::context::ContextSurface = a4aa::context::ContextSurface {
+    roots: AGENT.history,
+};
+
+/// Locate and read primitive context artifacts through this agent's raw surface.
+pub const fn context() -> a4aa::context::ContextSurface {
+    CONTEXT
+}
+
+/// The native statistics surface published for one-way analytics readers.
+pub const STATISTICS: a4aa::stats::StatisticsSurface =
+    a4aa::stats::StatisticsSurface::from_usage(AGENT.usage).with_sqlite_usage(STORED_USAGE_JSON);
+
+/// The native statistics surface, matching the crate's other descriptor accessors.
+pub const fn statistics() -> a4aa::stats::StatisticsSurface {
+    STATISTICS
+}
 
 /// The full card, for hosts that compose over `&'static AgentCard`.
 pub const fn card() -> &'static AgentCard {
@@ -120,7 +154,7 @@ pub fn spec() -> AgentSpec {
 /// counters, kept separate from transcript records.
 pub const STORED_USAGE_JSON: &str = include_str!("stored-usage.json");
 
-/// [`STORED_USAGE_JSON`] parsed once into the shared `acop` usage spec.
+/// [`STORED_USAGE_JSON`] parsed once into the shared A4AA usage spec.
 pub fn stored_usage() -> &'static a4aa::card::SqliteUsageSpec {
     static SPEC: std::sync::OnceLock<a4aa::card::SqliteUsageSpec> = std::sync::OnceLock::new();
     SPEC.get_or_init(|| {
@@ -175,5 +209,34 @@ mod tests {
             .iter()
             .any(|task| task.starts_with("moa_")));
         assert!(AGENT.usage.transcript.is_none());
+    }
+}
+
+#[cfg(test)]
+mod raw_surface_contract_tests {
+    use super::*;
+
+    #[test]
+    fn raw_surfaces_are_structured_and_project_the_agent_card() {
+        assert_eq!(context().roots, AGENT.history);
+        assert!(!context().roots.is_empty());
+        let home = if cfg!(windows) {
+            std::path::Path::new(r"C:\a4aa-test-home")
+        } else {
+            std::path::Path::new("/a4aa-test-home")
+        };
+        for located in context().locate(home) {
+            let path = located.path.to_string_lossy();
+            assert!(located.path.is_absolute(), "unresolved context root {path}");
+            assert!(!path.contains('{'), "unexpanded root token in {path}");
+        }
+        a4aa::hooks::validate_raw_hook_surface(&hooks()).unwrap();
+        assert_eq!(statistics().live, AGENT.usage.live);
+        assert_eq!(statistics().transcript, AGENT.usage.transcript);
+        assert_eq!(statistics().hosted, AGENT.usage.hosted);
+        if let Some(spec) = statistics().sqlite_usage_spec() {
+            let spec = spec.expect("sqlite usage declaration parses");
+            assert!(context().roots.iter().any(|root| root.kind == spec.root));
+        }
     }
 }

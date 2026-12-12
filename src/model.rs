@@ -811,8 +811,8 @@ pub enum AgentEvent {
     },
 }
 
-pub(crate) use token_usage_detector::agent::from_aliases as token_usage;
-pub use token_usage_detector::TokenUsage;
+pub(crate) use crate::stats::token_usage_from_aliases as token_usage;
+pub use crate::stats::TokenUsage;
 
 /// Terminal state of one turn.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

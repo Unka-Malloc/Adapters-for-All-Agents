@@ -68,12 +68,8 @@ policy is confined to the inert allowlist plus resolved literals.
 
 `scripts/verify.sh` — fmt + clippy + tests across the workspace.
 
-The workspace depends on three crates from sibling repositories, resolved
-from crates.io at the versions `Cargo.toml` declares; a fresh clone builds
-on its own:
-
-| Crate | Repository |
-| --- | --- |
-| `ahe` | `Unka-Malloc/Agent-Hook-Engine` |
-| `acop` | `Unka-Malloc/Agent-Context-Operators` |
-| `token-usage-detector` | `Unka-Malloc/Metera` |
+The workspace is self-contained with respect to sibling agent-platform
+repositories: adapter crates depend only on `a4aa`, while raw context, hook,
+and statistics primitives live in the base crate and are exposed per adapter.
+A fresh clone builds on its own apart from published third-party Rust
+dependencies.

@@ -25,7 +25,7 @@ pub const NATIVE: NativeCapability = NativeCapability {
     },
     config: ConfigLocations {
         settings: "{home}/.grok/config.toml",
-        hooks: a4aa::hooks::harnesses::GROK.config_path,
+        hooks: crate::HOOKS.config_path,
         permissions: "--permission-mode values the CLI accepts",
         model_catalog: "grok models",
     },
@@ -48,7 +48,7 @@ pub const NATIVE: NativeCapability = NativeCapability {
             "default|acceptEdits|auto|dontAsk|bypassPermissions|plan",
         ),
         skills: cell(NativeStatus::Native, ".grok/skills"),
-        hooks: a4aa::native::hook_cell(a4aa::hooks::harnesses::GROK),
+        hooks: a4aa::native::hook_cell(crate::HOOKS),
         subagents: cell(NativeStatus::Native, ".grok/agents"),
         plugins: cell(NativeStatus::NotOffered, "PluginSurface::None"),
     },

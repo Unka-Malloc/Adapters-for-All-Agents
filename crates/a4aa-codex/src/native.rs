@@ -31,7 +31,7 @@ pub const NATIVE: NativeCapability = NativeCapability {
     },
     config: ConfigLocations {
         settings: "{home}/.codex/config.toml",
-        hooks: a4aa::hooks::harnesses::CODEX.config_path,
+        hooks: crate::HOOKS.config_path,
         permissions: "sandbox flags read-only|workspace-write|danger-full-access",
         model_catalog: "rpc model/list",
     },
@@ -54,7 +54,7 @@ pub const NATIVE: NativeCapability = NativeCapability {
             "sandbox read-only|workspace-write|danger-full-access",
         ),
         skills: cell(NativeStatus::Native, ".codex/skills"),
-        hooks: a4aa::native::hook_cell(a4aa::hooks::harnesses::CODEX),
+        hooks: a4aa::native::hook_cell(crate::HOOKS),
         subagents: cell(NativeStatus::Native, ".codex/agents TOML"),
         plugins: cell(NativeStatus::NotOffered, "PluginSurface::None"),
     },

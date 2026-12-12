@@ -30,9 +30,14 @@ session.close().await?;
   usage, history roots); `spec()` materializes its `AgentSpec`.
 - `a4aa_<agent>::dialect()` / `adapt(&MechanismSet)` — semantic declarations
   to artifact plans; a pure function, no process spawned.
-- `a4aa_dialects::{dialect, card, native}(name)` — runtime name lookup for
-  multi-agent hosts; pulls in every adapter crate, so single-agent hosts
-  should depend on the individual `a4aa-<agent>` crate instead.
+- `a4aa_<agent>::context()`, `hooks()`, and `statistics()` — the adapter's
+  raw context-store, hook, and native usage surfaces. These are descriptive
+  A4AA primitives; upper-layer consumers depend on these surfaces one-way,
+  while A4AA depends on no upper-layer consumer crate.
+- `a4aa_dialects::{dialect, card, native, context, hooks, statistics}(name)`
+  — runtime name lookup for multi-agent hosts; pulls in every adapter crate,
+  so single-agent hosts should depend on the individual `a4aa-<agent>` crate
+  instead.
 - `a4aa_<agent>::native()` — the verified native-capability table
   (interaction surfaces, AwP primitives, `last_verified`).
 

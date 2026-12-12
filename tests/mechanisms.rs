@@ -585,7 +585,7 @@ fn adaptation_plan_serializes_for_foreign_hosts() {
     assert_eq!(value["report"][0]["support"], "native");
 }
 
-// The generated-observer renderer is AHE-owned (`ahe::install`), but the
+// The generated-observer renderer now lives in `a4aa::hooks`; the
 // security half of the hook contract is the dialect-facing meaning these
 // tests assert: veto-capable intents are never emitted, and a failing
 // observer fails open instead of impersonating Enforce.
@@ -671,7 +671,7 @@ fn generated_observers_report_failures_to_the_host_log_without_vetoing() {
 }
 
 #[test]
-fn ahe_install_plan_projects_into_the_mixed_adaptation_plan() {
+fn hook_installation_plan_projects_into_the_mixed_adaptation_plan() {
     let set = MechanismSet {
         hooks: vec![
             hook(HookEvent::SessionStart, "start.sh"),
@@ -683,7 +683,7 @@ fn ahe_install_plan_projects_into_the_mixed_adaptation_plan() {
         }],
         ..Default::default()
     };
-    let installation = a4aa::hooks::adapt(&a4aa::hooks::harnesses::CODEX.surface, &set.hooks);
+    let installation = a4aa::hooks::adapt(&a4aa_codex::hooks().surface, &set.hooks);
     let plan = a4aa_codex::adapt(&set);
     for artifact in &installation.artifacts {
         let projected = plan

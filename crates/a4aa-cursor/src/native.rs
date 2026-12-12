@@ -31,7 +31,7 @@ pub const NATIVE: NativeCapability = NativeCapability {
     },
     config: ConfigLocations {
         settings: "{home}/.cursor/cli-config.json",
-        hooks: a4aa::hooks::harnesses::CURSOR.config_path,
+        hooks: crate::HOOKS.config_path,
         permissions: "{home}/.cursor/cli-config.json permissions",
         model_catalog: "effort encoded in model id suffix",
     },
@@ -51,7 +51,7 @@ pub const NATIVE: NativeCapability = NativeCapability {
             "no per-turn permission selector on CLI",
         ),
         skills: cell(NativeStatus::Native, ".cursor/skills"),
-        hooks: a4aa::native::hook_cell(a4aa::hooks::harnesses::CURSOR),
+        hooks: a4aa::native::hook_cell(crate::HOOKS),
         subagents: cell(NativeStatus::Native, ".cursor/agents"),
         plugins: cell(NativeStatus::NotOffered, "PluginSurface::None"),
     },

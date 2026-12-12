@@ -30,22 +30,27 @@ servers, native-profile selection) is translated into an agent-native
 `AdaptationPlan` — the concrete config fragments to write plus a per-item
 `native | adapted | unsupported` report.
 
-Hook installation is owned by the Agent Hook Engine crate
-(`ahe::install`, re-exported as `a4aa::hooks`): the `HookDecl`/`HookEvent`
-declaration contract, the `HookSurface` store descriptors, the lowering
-engine and the `a4aa::hooks::harnesses` per-agent constants all live
-there. `Dialect::adapt` projects the returned `InstallationPlan` into the
-`AdaptationPlan` unchanged — artifacts stay user-home relative.
+Hook installation is owned by `a4aa::hooks`: the `HookDecl`/`HookEvent`
+declaration contract, the `HookSurface` store descriptors, and the lowering
+engine. Each adapter crate publishes its own raw hook facts as
+`HOOKS`/`hooks()` — the config location, native event names, status, and the
+shape of the agent's response channel — and `Dialect::adapt` projects the
+returned `InstallationPlan` into the `AdaptationPlan` unchanged. Artifacts
+stay user-home relative.
 
-Agent token counters and vendor-shaped usage normalization are provided by token-usage-detector from Agent-Statistics. A4AA acquires protocol records and forwards the reported counters; it does not aggregate charges or own a usage ledger.
+Native token-counter extraction and vendor-shaped usage normalization are
+owned by A4AA's lane primitives. Each adapter crate also publishes a
+`StatisticsSurface` (`STATISTICS`/`statistics()`) describing which live,
+transcript, hosted, and SQLite usage sources exist. A4AA acquires protocol
+records and forwards the reported counters; it does not aggregate charges or
+own a usage ledger.
 
-Produced-artifact operators are owned by the Agent Context Operators
-crate (re-exported as `a4aa::context`): the canonical conversation model,
-the `Codec` contract and capability matrix, and the search / export /
-transform / import / edit / snapshot engines over session stores. The
-per-agent `acop-<agent>` codec crates live in that repository and project
-each `a4aa-<agent>` card's `history` roots into ACO's `HistoryRoot`
-vocabulary — the card stays the single authority for store locations.
+Raw conversation storage is owned by `a4aa::context`: root location
+templates, host-token expansion, deterministic file enumeration, JSONL and
+text decoding. Each adapter crate publishes the same facts as
+`CONTEXT`/`context()`. Canonical conversation semantics, search, export and
+edit operators belong to downstream consumers; they can read these raw
+surfaces without A4AA depending on those upper layers.
 
 Agent knowledge does not live in this crate. Each agent owns one small
 descriptor crate under `crates/`, which depends only on `a4aa`:
@@ -61,9 +66,9 @@ let plan = a4aa_pi::adapt(&mechanisms); // or a4aa::adapt(a4aa_pi::dialect(), &s
 
 | Crate | Agent knowledge it owns |
 | --- | --- |
-| `a4aa` (this crate) | Shared vocabulary only: `MechanismSet`, `Dialect`/surface types, the `adapt` engine, `Dialect::generic()`; hook surfaces and the hook-installation engine come from `a4aa::hooks` (`ahe::install`) |
-| `crates/a4aa-<agent>` | That agent's `Dialect` const: skills/commands/subagents paths, permission/MCP config surfaces, and a reference to its AHE-owned hook descriptor |
-| `crates/a4aa-dialects` | Optional name→`Dialect` registry and read-only freshness/CLI-surface probe for multi-agent hosts. Pulls in all adapters; single-agent hosts should not use it |
+| `a4aa` (this crate) | Shared vocabulary only: `MechanismSet`, `Dialect`/surface types, the `adapt` engine, `Dialect::generic()`, and the lane-neutral raw context/hook/statistics primitives |
+| `crates/a4aa-<agent>` | That agent's `Dialect` const: skills/commands/subagents paths, permission/MCP config surfaces, plus its raw `CONTEXT`, `HOOKS`, and `STATISTICS` descriptors |
+| `crates/a4aa-dialects` | Optional name→`Dialect`/card/raw-surface registry and read-only freshness/CLI-surface probe for multi-agent hosts. Pulls in all adapters; single-agent hosts should not use it |
 
 Every adapter crate is independently installable and independently
 maintained — a change to `a4aa-codex`'s descriptor never touches
@@ -160,10 +165,9 @@ fail closed to `cancelled`. The full method table is
 scripts/verify.sh   # fmt + clippy + cargo test --all-targets
 ```
 
-The sibling crates `ahe` (`Unka-Malloc/Agent-Hook-Engine`), `acop`
-(`Unka-Malloc/Agent-Context-Operators`) and `token-usage-detector`
-(`Unka-Malloc/Metera`) resolve from crates.io at the versions
-`Cargo.toml` declares; no sibling checkout is needed.
+The workspace is self-contained apart from its published third-party Rust
+dependencies: adapter crates depend only on `a4aa`, and no sibling checkout is
+needed.
 
 ## Status
 

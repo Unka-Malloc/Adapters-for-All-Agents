@@ -22,7 +22,7 @@ pub const NATIVE: NativeCapability = NativeCapability {
     },
     config: ConfigLocations {
         settings: "{home}/.config/devin/config.json",
-        hooks: a4aa::hooks::harnesses::DEVIN.config_path,
+        hooks: crate::HOOKS.config_path,
         permissions: "{home}/.config/devin/config.json permissions; --permission-mode",
         model_catalog: "devin models",
     },
@@ -39,7 +39,7 @@ pub const NATIVE: NativeCapability = NativeCapability {
         instruction_channel: cell(NativeStatus::Native, "compose into prompt"),
         permission_modes: cell(NativeStatus::Native, "auto|accept-edits|smart|dangerous"),
         skills: cell(NativeStatus::Native, ".config/devin/skills"),
-        hooks: a4aa::native::hook_cell(a4aa::hooks::harnesses::DEVIN),
+        hooks: a4aa::native::hook_cell(crate::HOOKS),
         subagents: cell(NativeStatus::Native, ".config/devin/agents"),
         plugins: cell(
             NativeStatus::NotOffered,

@@ -25,7 +25,7 @@ pub const NATIVE: NativeCapability = NativeCapability {
     },
     config: ConfigLocations {
         settings: "{home}/.config/opencode/opencode.jsonc",
-        hooks: a4aa::hooks::harnesses::OPENCODE.config_path,
+        hooks: crate::HOOKS.config_path,
         permissions: "",
         model_catalog: "",
     },
@@ -42,7 +42,7 @@ pub const NATIVE: NativeCapability = NativeCapability {
         instruction_channel: cell(NativeStatus::Native, "compose into prompt"),
         permission_modes: cell(NativeStatus::Native, "protocol-native permission requests"),
         skills: cell(NativeStatus::Native, ".opencode/skills"),
-        hooks: a4aa::native::hook_cell(a4aa::hooks::harnesses::OPENCODE),
+        hooks: a4aa::native::hook_cell(crate::HOOKS),
         subagents: cell(NativeStatus::Native, ".config/opencode/agents"),
         plugins: cell(
             NativeStatus::NotOffered,

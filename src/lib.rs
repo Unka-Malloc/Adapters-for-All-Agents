@@ -22,6 +22,10 @@
 //!   caller-registration and target-runtime traits — plus
 //!   [`protocol_selector`], the evidence-reduction engine that pins one
 //!   attempt to one protocol immutably;
+//! - **raw agent surfaces** — [`context`], [`hooks`] and [`stats`] own the
+//!   lane-neutral store-location/read, hook-contract and usage-declaration
+//!   primitives each `a4aa-<agent>` crate publishes without depending on
+//!   upper-layer operator or analytics crates;
 //! - **facade** — [`Adapter`] produces a lane-erased [`AgentSession`];
 //! - **sidecar** — the `a4aa serve` binary speaks `a4aa.v1` NDJSON-RPC on its
 //!   own stdio, so hosts in any language reuse the identical adapters by
@@ -43,11 +47,13 @@ pub mod bounds;
 pub mod card;
 pub mod catalog;
 pub mod cli_turn;
+pub mod context;
 pub mod dialect;
 pub mod discovery;
 pub mod env;
 pub mod error;
 pub mod framing;
+pub mod hooks;
 pub mod hostenv;
 pub mod mcp;
 pub mod mechanisms;
@@ -59,14 +65,13 @@ pub mod protocol_selector;
 pub mod route;
 pub mod rpc;
 pub mod runtime;
+pub mod stats;
 pub mod supervision;
 mod sync_bridge;
 mod template;
 pub mod transport;
 
-pub use acop as context;
 pub use adapter::{Adapter, AgentSession, BeforeTurn, LaneSession, PermissionHandler, TurnRequest};
-pub use ahe::install as hooks;
 pub use card::{
     AgentCard, AgentSurface, AlternateLane, AttachmentSupport, CliSurface, CompletionDecl,
     DetectSurface, FeatureSurface, HistoryRoot, InstructionChannel, LiveUsage, ModelCatalog,
