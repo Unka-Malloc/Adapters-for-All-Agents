@@ -24,6 +24,21 @@ use a4aa::dialect::{
 use a4aa::model::{BindingReceiptShape, PromptChannel, StreamMode};
 use a4aa::{AdaptationPlan, AgentSpec, ArtifactScope, Dialect, MechanismSet};
 
+/// Native hook evidence and wire adaptation for this card.
+pub fn hook_ops() -> &'static dyn a4aa::hooks::HookOps {
+    &a4aa::hooks::harnesses::CODEX
+}
+
+/// Bounded reads over a caller-authorized artifact.
+pub fn artifact_ops() -> &'static dyn a4aa::artifact::ArtifactOps {
+    card()
+}
+
+/// Restricted fresh, tool-disabled launch evidence.
+pub fn review_ops() -> &'static dyn a4aa::review::ReviewOps {
+    card()
+}
+
 pub use native::{native, NATIVE};
 
 /// The `codex` dialect: Codex hooks.json (Claude store), AGENTS.md, TOML subagents, custom prompts, native profiles.
@@ -161,6 +176,7 @@ pub const AGENT: AgentCard = AgentCard {
         // `resume_spawn_args` reorders the prefix and `resume_args`
         // becomes the complete resume template.
         surface: AgentSurface::Cli(CliSurface {
+            review: a4aa::CliReview::UNSUPPORTED,
             args: &[
                 "--json",
                 "--skip-git-repo-check",

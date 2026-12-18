@@ -22,6 +22,21 @@ use a4aa::dialect::{
 use a4aa::{AdaptationPlan, AgentSpec, ArtifactScope, Dialect, MechanismSet};
 use a4aa::{PromptChannel, StreamMode};
 
+/// Native hook evidence and wire adaptation for this card.
+pub fn hook_ops() -> &'static dyn a4aa::hooks::HookOps {
+    &a4aa::hooks::harnesses::CURSOR
+}
+
+/// Bounded reads over a caller-authorized artifact.
+pub fn artifact_ops() -> &'static dyn a4aa::artifact::ArtifactOps {
+    card()
+}
+
+/// Restricted fresh, tool-disabled launch evidence.
+pub fn review_ops() -> &'static dyn a4aa::review::ReviewOps {
+    card()
+}
+
 pub use native::{native, NATIVE};
 
 /// The `cursor` dialect: Cursor flat hooks.json, .mdc rules, skills, commands, subagents, cli-config permissions, mcp.json.
@@ -72,6 +87,7 @@ pub const AGENT: AgentCard = AgentCard {
     label: "Cursor",
     dialect: &DIALECT,
     surface: AgentSurface::Cli(CliSurface {
+        review: a4aa::CliReview::UNSUPPORTED,
         spawn_args: &[],
         args: &[
             "--print",

@@ -111,13 +111,13 @@ pub const fn cell(status: NativeStatus, note: &'static str) -> Cell {
     Cell { status, note }
 }
 
-pub const fn hook_cell(harness: ahe::install::Harness) -> Cell {
+pub const fn hook_cell(harness: crate::hooks::Harness) -> Cell {
     Cell {
         status: match harness.native_status {
-            ahe::install::NativeStatus::Native => NativeStatus::Native,
-            ahe::install::NativeStatus::NotOffered => NativeStatus::NotOffered,
-            ahe::install::NativeStatus::Unadapted => NativeStatus::Unadapted,
-            ahe::install::NativeStatus::NonNative => NativeStatus::NonNative,
+            crate::hooks::NativeStatus::Native => NativeStatus::Native,
+            crate::hooks::NativeStatus::NotOffered => NativeStatus::NotOffered,
+            crate::hooks::NativeStatus::Unadapted => NativeStatus::Unadapted,
+            crate::hooks::NativeStatus::NonNative => NativeStatus::NonNative,
         },
         note: harness.native_note,
     }

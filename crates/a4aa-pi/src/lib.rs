@@ -23,6 +23,21 @@ use a4aa::dialect::{
 use a4aa::model::{BindingReceiptShape, PromptChannel, StreamMode};
 use a4aa::{AdaptationPlan, AgentSpec, Dialect, MechanismSet, SessionScope};
 
+/// Native hook evidence and wire adaptation for this card.
+pub fn hook_ops() -> &'static dyn a4aa::hooks::HookOps {
+    &a4aa::hooks::harnesses::PI
+}
+
+/// Bounded reads over a caller-authorized artifact.
+pub fn artifact_ops() -> &'static dyn a4aa::artifact::ArtifactOps {
+    card()
+}
+
+/// Restricted fresh, tool-disabled launch evidence.
+pub fn review_ops() -> &'static dyn a4aa::review::ReviewOps {
+    card()
+}
+
 pub use native::{native, NATIVE};
 
 /// The `pi` dialect: Pi TS extension hooks, skills, .ts extension plugins.
@@ -163,6 +178,18 @@ pub const AGENT: AgentCard = AgentCard {
         // flag (`off|minimal|low|medium|high|xhigh|max`); `--model` takes
         // `provider/id`. `--session` resumes a host-known session file.
         surface: AgentSurface::Cli(CliSurface {
+            review: a4aa::CliReview {
+                tool_disable_args: &[
+                    "--no-tools",
+                    "--no-extensions",
+                    "--no-mcp",
+                    "--no-skills",
+                    "--no-prompt-templates",
+                    "--no-context-files",
+                ],
+                fresh_session_args: &["--no-session"],
+                note: "pi --print: --no-tools disables all built-in and extension tools; --no-extensions/--no-mcp/--no-skills/--no-prompt-templates/--no-context-files disable extra tool and context loading; --no-session keeps the run ephemeral",
+            },
             args: &[
                 "--print",
                 "{prompt}",

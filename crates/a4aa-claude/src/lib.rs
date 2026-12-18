@@ -24,6 +24,21 @@ use a4aa::{
     AdaptationPlan, AgentSpec, ArtifactScope, Dialect, MechanismSet, PromptChannel, StreamMode,
 };
 
+/// Native hook evidence and wire adaptation for this card.
+pub fn hook_ops() -> &'static dyn a4aa::hooks::HookOps {
+    &a4aa::hooks::harnesses::CLAUDE
+}
+
+/// Bounded reads over a caller-authorized artifact.
+pub fn artifact_ops() -> &'static dyn a4aa::artifact::ArtifactOps {
+    card()
+}
+
+/// Restricted fresh, tool-disabled launch evidence.
+pub fn review_ops() -> &'static dyn a4aa::review::ReviewOps {
+    card()
+}
+
 pub use native::{native, NATIVE};
 
 /// The `claude` dialect: Claude Code settings.json hooks, CLAUDE.md, skills, commands, subagents, permissions, .mcp.json.
@@ -80,6 +95,11 @@ pub const AGENT: AgentCard = AgentCard {
     label: "Claude Code",
     dialect: &DIALECT,
     surface: AgentSurface::Cli(CliSurface {
+        review: a4aa::CliReview {
+            tool_disable_args: &["--safe-mode", "--strict-mcp-config", "--tools", ""],
+            fresh_session_args: &["--no-session-persistence"],
+            note: "claude --print: --tools \"\" disables all built-in tools, --safe-mode disables CLAUDE.md/skills/plugins/hooks/MCP customizations, --strict-mcp-config ignores external MCP config; --no-session-persistence disables persistence and resume",
+        },
         args: &[
             "--print",
             "--input-format",

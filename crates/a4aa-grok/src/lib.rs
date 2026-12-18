@@ -23,6 +23,21 @@ use a4aa::dialect::{
 use a4aa::model::{BindingReceiptShape, PromptChannel, StreamMode};
 use a4aa::{AdaptationPlan, AgentSpec, ArtifactScope, Dialect, MechanismSet};
 
+/// Native hook evidence and wire adaptation for this card.
+pub fn hook_ops() -> &'static dyn a4aa::hooks::HookOps {
+    &a4aa::hooks::harnesses::GROK
+}
+
+/// Bounded reads over a caller-authorized artifact.
+pub fn artifact_ops() -> &'static dyn a4aa::artifact::ArtifactOps {
+    card()
+}
+
+/// Restricted fresh, tool-disabled launch evidence.
+pub fn review_ops() -> &'static dyn a4aa::review::ReviewOps {
+    card()
+}
+
 pub use native::{native, NATIVE};
 
 /// The `grok` dialect: Grok per-file hook bundles, AGENTS.md, skills, commands, subagents.
@@ -76,6 +91,7 @@ pub const AGENT: AgentCard = AgentCard {
         // NDJSON ACP session updates (the agent's native wire), `-r`
         // resumes a session id, `-s` sets one explicitly.
         surface: AgentSurface::Cli(CliSurface {
+            review: a4aa::CliReview::UNSUPPORTED,
             args: &[
                 "-p",
                 "{prompt}",

@@ -21,16 +21,29 @@ use a4aa::dialect::{
 use a4aa::model::{BindingReceiptShape, PromptChannel, StreamMode};
 use a4aa::{AdaptationPlan, AgentSpec, ArtifactScope, Dialect, MechanismSet};
 
+/// Native hook evidence and wire adaptation for this card.
+pub fn hook_ops() -> &'static dyn a4aa::hooks::HookOps {
+    &a4aa::hooks::harnesses::COPILOT
+}
+
+/// Bounded reads over a caller-authorized artifact.
+pub fn artifact_ops() -> &'static dyn a4aa::artifact::ArtifactOps {
+    card()
+}
+
+/// Restricted fresh, tool-disabled launch evidence.
+pub fn review_ops() -> &'static dyn a4aa::review::ReviewOps {
+    card()
+}
+
 pub use native::{native, NATIVE};
 
 /// The `copilot` dialect: project `AGENTS.md`, `.github/skills` packs and
 /// `.github/agents` markdown subagents, plus the home MCP document.
 ///
 /// The hook store at `~/.copilot/hooks/*.json`
-/// (`{version:1, hooks:{<Event>:[{type:"command",bash,timeoutSec}]}}`) has no
-/// cardable surface yet — its `bash` field shape fits none of the dialect
-/// hook variants, so AHE's copilot harness declares it `Unadapted` and
-/// [`NATIVE`] reports it as such, not claimed.
+/// uses versioned flat bundles with `bash` command entries.
+/// Store support does not establish a native permission verdict channel.
 pub const DIALECT: Dialect = Dialect {
     id: "copilot",
     hooks: a4aa::hooks::harnesses::COPILOT.surface,
@@ -84,6 +97,7 @@ pub const AGENT: AgentCard = AgentCard {
         // `--output-format json` emits one JSON object per line, `-r`
         // resumes a session id the host already knows.
         surface: AgentSurface::Cli(CliSurface {
+            review: a4aa::CliReview::UNSUPPORTED,
             args: &[
                 "-p",
                 "{prompt}",

@@ -1,7 +1,7 @@
 [package]
 name = "a4aa"
 description = "Adapter-For-All-Agents — unified agent client adapter: process supervision, stdio/PTY transports, JSON-RPC and ACP lanes, CLI drivers, and a stdio sidecar for hosts in other languages."
-version = "0.5.2"
+version = "0.6.0"
 edition = "2021"
 rust-version = "1.85"
 license = "Apache-2.0"
@@ -15,6 +15,7 @@ categories = ["asynchronous", "network-programming", "os"]
 # They stay in the workspace (and CI) where the path dependency is the only
 # core; the published package ships only tests that use `a4aa` alone.
 exclude = [
+    "tests/operator_ports.rs",
     "tests/agent_cards.rs",
     "tests/discovery.rs",
     "tests/lane_recovery.rs",
@@ -39,10 +40,8 @@ name = "a4aa"
 path = "src/bin/a4aa.rs"
 
 [dependencies]
-ahe = "0.1.3"
-# Agent Context Operators: produced-artifact operators (search, export,
-# transform, import, edit, snapshot) re-exported as `a4aa::context`.
-acop = "0.2.0"
+acop-usage-core = "0.1.0"
+rusqlite = { version = "0.40", features = ["bundled"] }
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -80,20 +79,16 @@ rustix = { version = "1", features = ["fs"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
-# Dialect fixtures used by the mechanism tests: the workspace's own
-# per-agent descriptor crates exercise the engine end-to-end. The version is
-# part of the contract, not decoration: `cargo package` strips a path-only
-# dependency, so an unversioned entry would silently disappear from the
-# published manifest and leave the shipped tests uncompilable.
-a4aa-codex = { path = "crates/a4aa-codex", version = "0.5.0" }
-a4aa-claude = { path = "crates/a4aa-claude", version = "0.5.0" }
-a4aa-cursor = { path = "crates/a4aa-cursor", version = "0.5.0" }
-a4aa-antigravity = { path = "crates/a4aa-antigravity", version = "0.5.0" }
-a4aa-factory = { path = "crates/a4aa-factory", version = "0.5.0" }
-a4aa-pi = { path = "crates/a4aa-pi", version = "0.5.0" }
-a4aa-dsh = { path = "crates/a4aa-dsh", version = "0.5.0" }
-a4aa-opencode = { path = "crates/a4aa-opencode", version = "0.5.0" }
-a4aa-dialects = { path = "crates/a4aa-dialects", version = "0.5.0" }
+# Path-only dev dependencies stay out of the packaged standalone tests.
+a4aa-codex = { path = "crates/a4aa-codex" }
+a4aa-claude = { path = "crates/a4aa-claude" }
+a4aa-cursor = { path = "crates/a4aa-cursor" }
+a4aa-antigravity = { path = "crates/a4aa-antigravity" }
+a4aa-factory = { path = "crates/a4aa-factory" }
+a4aa-pi = { path = "crates/a4aa-pi" }
+a4aa-dsh = { path = "crates/a4aa-dsh" }
+a4aa-opencode = { path = "crates/a4aa-opencode" }
+a4aa-dialects = { path = "crates/a4aa-dialects" }
 
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2"

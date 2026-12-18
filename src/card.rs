@@ -137,7 +137,7 @@ impl AgentCard {
             .collect()
     }
 
-    fn spec_for(
+    pub(crate) fn spec_for(
         &self,
         surface: &AgentSurface,
         binary: Option<&'static str>,
@@ -323,6 +323,9 @@ impl AgentCard {
 }
 
 /// The lane family plus its agent-specific surface.
+// Cards are `const` static data, so the CLI surface stays inline; boxing it
+// would require a non-const allocation in every card descriptor.
+#[allow(clippy::large_enum_variant)]
 pub enum AgentSurface {
     /// Agent Client Protocol: the protocol supplies session semantics, so
     /// the only agent knowledge is the launch argv and `session/load`
@@ -439,6 +442,39 @@ pub struct CliSurface {
     /// the vocabulary's levels; empty means effort needs its own
     /// placeholder in `args`.
     pub effort_model_suffixes: &'static [&'static str],
+    /// Verified restricted fresh, tool-disabled launch evidence. Empty
+    /// fragments keep this surface unsupported; flags are never guessed.
+    pub review: CliReview,
+}
+
+/// Native argv evidence for a fresh, tool-disabled CLI launch.
+#[derive(Clone, Copy, Debug)]
+pub struct CliReview {
+    /// Native argv that disables tools and the tool-carrying surfaces a
+    /// CLI would otherwise expose (MCP servers, extensions, customizations).
+    /// Empty: unproven.
+    pub tool_disable_args: &'static [&'static str],
+    /// Native argv that guarantees this invocation starts fresh, cannot
+    /// resume a prior session, and does not persist one. Empty: unproven.
+    pub fresh_session_args: &'static [&'static str],
+    /// Short evidence naming the verified flags and their observed behavior.
+    pub note: &'static str,
+}
+
+impl CliReview {
+    /// No verified restricted-launch evidence.
+    pub const UNSUPPORTED: Self = Self {
+        tool_disable_args: &[],
+        fresh_session_args: &[],
+        note: "",
+    };
+
+    /// Whether both restrictions are backed by declared argv and evidence.
+    pub const fn supported(&self) -> bool {
+        !self.tool_disable_args.is_empty()
+            && !self.fresh_session_args.is_empty()
+            && !self.note.is_empty()
+    }
 }
 
 /// Declared JSON-RPC method surface over stdio.
@@ -629,12 +665,9 @@ pub struct OsPath {
     pub oses: &'static [&'static str],
 }
 
-// Artifact-store vocabulary lives in Agent Context Operators — cards are
-// the *data* authority (each `a4aa-<agent>` declares its own locations);
-// `acop::store` is the *type* authority so context operators and cards
-// speak one vocabulary. Re-exported here so `AgentCard` stays the single
-// aggregate descriptor.
-pub use acop::store::{HistoryRoot, SqliteUsageSpec, StoreKind, TranscriptUsage, UsageTemporality};
+pub use crate::artifact::{
+    HistoryRoot, SqliteUsageSpec, StoreKind, TranscriptUsage, UsageTemporality,
+};
 
 /// Token-accounting locations. Declared facts only — a counter the agent
 /// does not report stays absent everywhere downstream.

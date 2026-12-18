@@ -30,29 +30,38 @@ servers, native-profile selection) is translated into an agent-native
 `AdaptationPlan` — the concrete config fragments to write plus a per-item
 `native | adapted | unsupported` report.
 
-Hook installation is owned by the Agent Hook Engine crate
-(`ahe::install`, re-exported as `a4aa::hooks`): the `HookDecl`/`HookEvent`
-declaration contract, the `HookSurface` store descriptors, the lowering
-engine and the `a4aa::hooks::harnesses` per-agent constants all live
-there. `Dialect::adapt` projects the returned `InstallationPlan` into the
-`AdaptationPlan` unchanged — artifacts stay user-home relative.
+`a4aa::hooks` owns native `HookSurface` descriptions, capabilities, event
+normalization, contract encoding, and declaration lowering. Resolve
+`a4aa_dialects::hook_ops(name)` or a provider's `hook_ops()` and pass that
+handle to the hook engine for domain rules and transactional installation.
+Unknown child inheritance is not proof of a delivery guarantee.
 
 Agent token counters and vendor-shaped usage normalization are provided by token-usage-detector from Agent-Statistics. A4AA acquires protocol records and forwards the reported counters; it does not aggregate charges or own a usage ledger.
 
-Produced-artifact operators are owned by the Agent Context Operators
-crate (re-exported as `a4aa::context`): the canonical conversation model,
-the `Codec` contract and capability matrix, and the search / export /
-transform / import / edit / snapshot engines over session stores. The
-per-agent `acop-<agent>` codec crates live in that repository and project
-each `a4aa-<agent>` card's `history` roots into ACO's `HistoryRoot`
-vocabulary — the card stays the single authority for store locations.
+`a4aa::artifact::ArtifactOps` reads an already-authorized, size-pinned JSONL
+snapshot or a read-only SQLite connection for one exact session. It reports
+only explicit parent evidence, not message links. `ReadBounds` caps bytes,
+row size, records and content fan-out. Other surfaces report `Unsupported`.
+A raw page is not a public response: consume `acop` directly for redacted
+selection, context operations and usage rollups.
 
-Agent knowledge does not live in this crate. Each agent owns one small
-descriptor crate under `crates/`, which depends only on `a4aa`:
+`a4aa::permission` owns normalized ACP permission evidence. `PermissionOps`
+projects one `session/request_permission` frame into a validated typed request
+id, session identity, the single unambiguous `allow_once` option id (never a
+persistent `allow_always` grant), a bounded argument-free summary and a
+deterministic SHA-256 digest of the frame; `encode` answers `selected` only for
+an exact one-shot option and cancels everything else. `a4aa::review` owns
+restricted pure-review launches. Each card's CLI review evidence declares
+verified tool-disable and ephemeral no-resume argv; `ReviewOps::capability`
+reports per-card support and `launch` materializes that restricted spec only
+where both are proven — otherwise capability is unsupported and no launch is
+guessed.
+
+Each agent owns one descriptor crate under `crates/`, depending only on `a4aa`:
 
 ```toml
 # A host that drives only Pi installs exactly one adapter.
-a4aa-pi = "0.5"
+a4aa-pi = "0.6"
 ```
 
 ```rust
@@ -61,8 +70,8 @@ let plan = a4aa_pi::adapt(&mechanisms); // or a4aa::adapt(a4aa_pi::dialect(), &s
 
 | Crate | Agent knowledge it owns |
 | --- | --- |
-| `a4aa` (this crate) | Shared vocabulary only: `MechanismSet`, `Dialect`/surface types, the `adapt` engine, `Dialect::generic()`; hook surfaces and the hook-installation engine come from `a4aa::hooks` (`ahe::install`) |
-| `crates/a4aa-<agent>` | That agent's `Dialect` const: skills/commands/subagents paths, permission/MCP config surfaces, and a reference to its AHE-owned hook descriptor |
+| `a4aa` (this crate) | Native operators and vocabulary: `MechanismSet`, `Dialect`/surface types, the `adapt` engine, `Dialect::generic()`; native hook lowering and artifact reads |
+| `crates/a4aa-<agent>` | That agent's `Dialect` const: skills/commands/subagents paths, permission/MCP config surfaces, and its A4AA operator handles |
 | `crates/a4aa-dialects` | Optional name→`Dialect` registry and read-only freshness/CLI-surface probe for multi-agent hosts. Pulls in all adapters; single-agent hosts should not use it |
 
 Every adapter crate is independently installable and independently
@@ -160,10 +169,7 @@ fail closed to `cancelled`. The full method table is
 scripts/verify.sh   # fmt + clippy + cargo test --all-targets
 ```
 
-The sibling crates `ahe` (`Unka-Malloc/Agent-Hook-Engine`), `acop`
-(`Unka-Malloc/Agent-Context-Operators`) and `token-usage-detector`
-(`Unka-Malloc/Metera`) resolve from crates.io at the versions
-`Cargo.toml` declares; no sibling checkout is needed.
+The counter contracts `acop-usage-core` and `token-usage-detector` resolve from crates.io. The `ahe` and `acop` domains consume A4AA, not the reverse.
 
 ## Status
 
