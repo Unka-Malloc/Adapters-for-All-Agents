@@ -172,6 +172,7 @@ pub const AGENT: AgentCard = AgentCard {
                 oses: &["macos"],
             },
         ],
+        sources: &[],
     },
     features: FeatureSurface {
         instructions: InstructionChannel::Compose,

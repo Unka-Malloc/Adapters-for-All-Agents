@@ -72,8 +72,8 @@ pub use adapter::{Adapter, AgentSession, BeforeTurn, LaneSession, PermissionHand
 pub use card::{
     AgentCard, AgentSurface, AlternateLane, AttachmentSupport, CliReview, CliSurface,
     CompletionDecl, DetectSurface, FeatureSurface, HistoryRoot, InstructionChannel, LiveUsage,
-    ModelCatalog, OsPath, RpcCallDecl, RpcMcpDecl, RpcSurface, StoreKind, TranscriptUsage,
-    UsageSurface, UsageTemporality,
+    ModelCatalog, OsPath, RpcCallDecl, RpcMcpDecl, RpcSurface, RuntimeSource, SourceKind,
+    StoreKind, TranscriptUsage, UsageSurface, UsageTemporality,
 };
 pub use catalog::{probe_model_catalog, probe_model_catalog_blocking, ModelProbe};
 pub use cli_turn::{run_cli_turn, run_cli_turn_async, CliTurn, CliTurnOutcome};

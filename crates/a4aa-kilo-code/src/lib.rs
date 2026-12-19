@@ -29,7 +29,8 @@ mod native;
 
 use a4aa::card::{
     AgentCard, AgentSurface, AttachmentSupport, DetectSurface, FeatureSurface, HistoryRoot,
-    InstructionChannel, LiveUsage, ModelCatalog, StoreKind, UsageSurface,
+    InstructionChannel, LiveUsage, ModelCatalog, OsPath, RuntimeSource, SourceKind, StoreKind,
+    UsageSurface,
 };
 use a4aa::dialect::{
     CommandSurface, McpSurface, PermissionSurface, PluginSurface, SubagentSurface, Target,
@@ -120,6 +121,44 @@ pub const AGENT: AgentCard = AgentCard {
         config: &["{home}/.config/kilo/kilo.json"],
         detection: &["{home}/.config/kilo", "{home}/.local/share/kilo"],
         apps: &[],
+        sources: &[
+            // The marketplace install is the official channel: every
+            // versioned extension directory matching the one-segment glob
+            // is a candidate of this one channel, and the host ranks them
+            // (its own newest-version policy) — discovery enumerates, it
+            // does not pick a winner.
+            RuntimeSource {
+                id: "extension",
+                kind: SourceKind::Extension,
+                label: "VS Code Extension",
+                path_binaries: &[],
+                binaries: &["kilo"],
+                binary_dirs: &[
+                    OsPath {
+                        path: "{home}/.vscode/extensions/kilocode.kilo-code-*/bin",
+                        oses: &[],
+                    },
+                    OsPath {
+                        path: "{home}/.vscode-insiders/extensions/kilocode.kilo-code-*/bin",
+                        oses: &[],
+                    },
+                    OsPath {
+                        path: "{home}/.vscodium/extensions/kilocode.kilo-code-*/bin",
+                        oses: &[],
+                    },
+                ],
+                apps: &[],
+            },
+            RuntimeSource {
+                id: "cli",
+                kind: SourceKind::Cli,
+                label: "Kilo CLI",
+                path_binaries: &["kilo", "kilocode"],
+                binaries: &["kilo"],
+                binary_dirs: &[],
+                apps: &[],
+            },
+        ],
     },
     features: FeatureSurface {
         instructions: InstructionChannel::Compose,
@@ -228,5 +267,28 @@ mod tests {
                 .map(|entry| entry.support),
             Some(a4aa::Support::Native)
         );
+    }
+
+    #[test]
+    fn sources_declare_the_extension_before_the_cli() {
+        let [extension, cli] = AGENT.detect.sources else {
+            panic!("kilocode declares an extension and a cli channel")
+        };
+        assert_eq!(extension.id, "extension");
+        assert_eq!(extension.kind, a4aa::SourceKind::Extension);
+        assert!(extension.path_binaries.is_empty());
+        // The versioned install directories ride a one-segment glob with a
+        // literal `bin` tail: the card declares the marketplace roots,
+        // discovery enumerates every matching child's bundled binary, the
+        // host ranks.
+        assert_eq!(extension.binary_dirs.len(), 3);
+        assert!(extension
+            .binary_dirs
+            .iter()
+            .all(|dir| { dir.path.ends_with("/kilocode.kilo-code-*/bin") }));
+        assert_eq!(cli.id, "cli");
+        assert_eq!(cli.kind, a4aa::SourceKind::Cli);
+        assert_eq!(cli.path_binaries, ["kilo", "kilocode"]);
+        assert!(cli.binary_dirs.is_empty());
     }
 }

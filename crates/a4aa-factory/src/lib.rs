@@ -16,8 +16,8 @@ mod native;
 use a4aa::card::{
     AcpAuthKey, AgentCard, AgentSurface, AlternateLane, AttachmentSupport, CliSurface,
     CompletionDecl, DetectSurface, EnvelopeDecl, FeatureSurface, HistoryRoot, InstructionChannel,
-    LiveUsage, ModelCatalog, OsPath, RpcCallDecl, RpcSurface, RpcTransportDecl, StoreKind,
-    UsageSurface,
+    LiveUsage, ModelCatalog, OsPath, RpcCallDecl, RpcSurface, RpcTransportDecl, RuntimeSource,
+    SourceKind, StoreKind, UsageSurface,
 };
 use a4aa::dialect::{
     CommandSurface, McpSurface, PermissionSurface, PluginSurface, SubagentSurface, Target,
@@ -362,6 +362,47 @@ pub const AGENT: AgentCard = AgentCard {
                 oses: &["macos"],
             },
         ],
+        sources: &[
+            RuntimeSource {
+                id: "desktop-app",
+                kind: SourceKind::DesktopApp,
+                label: "Desktop App",
+                // The bundled `droid` resolves only inside the app bundle;
+                // a standalone `~/.local/bin/droid` binary is a separate
+                // cli source, never merged into this one.
+                path_binaries: &[],
+                binaries: &["droid"],
+                binary_dirs: &[
+                    OsPath {
+                        path: "/Applications/Factory.app/Contents/Resources/bin",
+                        oses: &["macos"],
+                    },
+                    OsPath {
+                        path: "{home}/Applications/Factory.app/Contents/Resources/bin",
+                        oses: &["macos"],
+                    },
+                ],
+                apps: &[
+                    OsPath {
+                        path: "/Applications/Factory.app/Contents/MacOS/Factory",
+                        oses: &["macos"],
+                    },
+                    OsPath {
+                        path: "{home}/Applications/Factory.app/Contents/MacOS/Factory",
+                        oses: &["macos"],
+                    },
+                ],
+            },
+            RuntimeSource {
+                id: "cli",
+                kind: SourceKind::Cli,
+                label: "Droid CLI",
+                path_binaries: &["droid"],
+                binaries: &["droid"],
+                binary_dirs: &[],
+                apps: &[],
+            },
+        ],
     },
     features: FeatureSurface {
         instructions: InstructionChannel::Compose,
@@ -443,5 +484,25 @@ mod tests {
                 host_env: "FACTORY_API_KEY".to_owned()
             })
         );
+    }
+
+    #[test]
+    fn sources_declare_the_app_bundle_before_the_standalone_cli() {
+        let [desktop, cli] = AGENT.detect.sources else {
+            panic!("factory declares a desktop-app and a cli channel")
+        };
+        assert_eq!(desktop.id, "desktop-app");
+        assert_eq!(desktop.kind, a4aa::SourceKind::DesktopApp);
+        assert!(desktop.path_binaries.is_empty());
+        assert!(desktop
+            .binary_dirs
+            .iter()
+            .all(|dir| dir.path.contains("Factory.app")));
+        // The standalone `~/.local/bin/droid` binary is a distinct cli
+        // source: same name, different install, never merged.
+        assert_eq!(cli.id, "cli");
+        assert_eq!(cli.kind, a4aa::SourceKind::Cli);
+        assert_eq!(cli.label, "Droid CLI");
+        assert_eq!(cli.path_binaries, ["droid"]);
     }
 }

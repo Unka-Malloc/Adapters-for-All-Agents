@@ -156,6 +156,7 @@ pub const AGENT: AgentCard = AgentCard {
         config: &["{home}/.claude/settings.json", "{home}/.claude.json"],
         detection: &["{home}/.claude"],
         apps: &[],
+        sources: &[],
     },
     features: FeatureSurface {
         instructions: InstructionChannel::Flag("--append-system-prompt"),

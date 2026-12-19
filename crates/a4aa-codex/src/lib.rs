@@ -15,8 +15,8 @@ mod native;
 use a4aa::card::{
     AgentCard, AgentSurface, AlternateLane, AttachmentSupport, CliSurface, CompletionDecl,
     DetectSurface, FeatureSurface, HistoryRoot, InstructionChannel, ModelCatalog, OsPath,
-    RpcCallDecl, RpcMcpDecl, RpcSurface, RpcTransportDecl, StoreKind, TranscriptUsage,
-    UsageSurface, UsageTemporality,
+    RpcCallDecl, RpcMcpDecl, RpcSurface, RpcTransportDecl, RuntimeSource, SourceKind, StoreKind,
+    TranscriptUsage, UsageSurface, UsageTemporality,
 };
 use a4aa::dialect::{
     CommandSurface, McpSurface, PermissionSurface, PluginSurface, SubagentSurface, Target,
@@ -240,6 +240,48 @@ pub const AGENT: AgentCard = AgentCard {
                 oses: &["macos"],
             },
         ],
+        sources: &[
+            RuntimeSource {
+                id: "desktop-app",
+                kind: SourceKind::DesktopApp,
+                label: "Desktop App",
+                // The app's runtime is never resolved through PATH: a
+                // `codex` shim there (a thin `exec` wrapper into the
+                // bundled binary) re-classifies into this channel instead
+                // of minting a second, equivalent source.
+                path_binaries: &[],
+                binaries: &["codex"],
+                binary_dirs: &[
+                    OsPath {
+                        path: "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin",
+                        oses: &["macos"],
+                    },
+                    OsPath {
+                        path: "{home}/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin",
+                        oses: &["macos"],
+                    },
+                ],
+                apps: &[
+                    OsPath {
+                        path: "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT",
+                        oses: &["macos"],
+                    },
+                    OsPath {
+                        path: "{home}/Applications/ChatGPT.app/Contents/MacOS/ChatGPT",
+                        oses: &["macos"],
+                    },
+                ],
+            },
+            RuntimeSource {
+                id: "cli",
+                kind: SourceKind::Cli,
+                label: "Codex CLI",
+                path_binaries: &["codex"],
+                binaries: &["codex"],
+                binary_dirs: &[],
+                apps: &[],
+            },
+        ],
     },
     features: FeatureSurface {
         instructions: InstructionChannel::Param("developerInstructions"),
@@ -412,5 +454,28 @@ mod tests {
         // match, or every turn would count twice.
         assert_eq!(usage.record, Some(("type", "token_usage_record")));
         assert_eq!(usage.temporality, UsageTemporality::Delta);
+    }
+
+    #[test]
+    fn sources_declare_desktop_app_before_cli() {
+        let [desktop, cli] = AGENT.detect.sources else {
+            panic!("codex declares a desktop-app and a cli channel")
+        };
+        assert_eq!(desktop.id, "desktop-app");
+        assert_eq!(desktop.kind, a4aa::SourceKind::DesktopApp);
+        assert!(
+            desktop.path_binaries.is_empty(),
+            "the bundled runtime never resolves through PATH"
+        );
+        assert!(desktop
+            .binary_dirs
+            .iter()
+            .all(|dir| dir.path.contains("ChatGPT.app")));
+        // A PATH `codex` shim is probed by the cli channel only; the
+        // discovery operator re-classifies a thin wrapper into the bundle.
+        assert_eq!(cli.id, "cli");
+        assert_eq!(cli.kind, a4aa::SourceKind::Cli);
+        assert_eq!(cli.path_binaries, ["codex"]);
+        assert!(cli.binary_dirs.is_empty());
     }
 }

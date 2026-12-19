@@ -199,6 +199,31 @@ pub struct HistoryEntry {
     pub kind: String,
 }
 
+/// One declared runtime install channel in the manifest document — the
+/// document spelling of [`crate::card::RuntimeSource`]. `kind` carries the
+/// stable category spelling (`desktop-app`, `cli`, `extension`, `web`); a
+/// spelling a host does not know yet stays declared rather than rejected.
+#[derive(Clone, Debug, Deserialize)]
+pub struct SourceEntry {
+    pub id: String,
+    pub kind: String,
+    pub label: String,
+    /// Executable names resolved on the host's `PATH` search dirs.
+    #[serde(default)]
+    pub path_binaries: Vec<String>,
+    /// Executable names probed inside `binary_dirs`.
+    #[serde(default)]
+    pub binaries: Vec<String>,
+    /// App-bundle directories hosting this channel's runtime binary; a
+    /// last component may carry a one-segment `*` glob for versioned
+    /// install directories.
+    #[serde(default)]
+    pub binary_dirs: Vec<PathEntry>,
+    /// The desktop application bundle this channel ships inside.
+    #[serde(default)]
+    pub apps: Vec<PathEntry>,
+}
+
 /// The locations one agent occupies on a host.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct AgentScanPaths {
@@ -227,6 +252,10 @@ pub struct AgentScanPaths {
     /// Persisted history/store locations.
     #[serde(default)]
     pub history: Vec<HistoryEntry>,
+    /// Ordered runtime install channels, priority first; absent, the agent
+    /// publishes no multi-source surface.
+    #[serde(default)]
+    pub sources: Vec<SourceEntry>,
 }
 
 /// The complete scan space one host declares: the deny spec, the shared
@@ -252,6 +281,33 @@ pub struct ScanManifest {
 pub struct HistoryScanRoot {
     pub path: PathBuf,
     pub kind: String,
+}
+
+/// One runtime install source enumerated on this machine — a declared
+/// channel after probing and wrapper dedup. Channels whose probe found no
+/// launchable executable are omitted entirely, so a host's default source
+/// is the first entry.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SourceInstance {
+    /// The declaring channel's stable id (`desktop-app`, `cli`, …).
+    pub source_id: String,
+    /// The channel category as declared (`desktop-app`, `cli`, `extension`,
+    /// `web`).
+    pub kind: String,
+    /// The channel's display suffix (`Desktop App`, `Droid CLI`, …).
+    pub label: String,
+    /// Launchable executables attributed to this source: the declared
+    /// bundle runtime first, then `PATH` launchers that resolve into this
+    /// source (a wrapper delegating into the app bundle stays an alternate
+    /// launch path of the one install, never a second source).
+    pub executables: Vec<PathBuf>,
+}
+
+impl SourceInstance {
+    /// Whether at least one launchable executable exists on disk.
+    pub fn available(&self) -> bool {
+        !self.executables.is_empty()
+    }
 }
 
 impl ScanManifest {
@@ -318,6 +374,36 @@ impl ScanManifest {
                         .map(|root| HistoryEntry {
                             path: root.path.to_string(),
                             kind: root.kind.to_string(),
+                        })
+                        .collect(),
+                    sources: card
+                        .detect
+                        .sources
+                        .iter()
+                        .map(|source| SourceEntry {
+                            id: source.id.to_string(),
+                            kind: source.kind.as_str().to_string(),
+                            label: source.label.to_string(),
+                            path_binaries: source
+                                .path_binaries
+                                .iter()
+                                .map(|name| (*name).to_string())
+                                .collect(),
+                            binaries: source
+                                .binaries
+                                .iter()
+                                .map(|name| (*name).to_string())
+                                .collect(),
+                            binary_dirs: source
+                                .binary_dirs
+                                .iter()
+                                .map(|dir| entry(dir.path, dir.oses))
+                                .collect(),
+                            apps: source
+                                .apps
+                                .iter()
+                                .map(|app| entry(app.path, app.oses))
+                                .collect(),
                         })
                         .collect(),
                 })
@@ -456,6 +542,18 @@ impl ScanManifest {
             prefixes.extend(expand_os_paths(&agent.binaries, os, roots));
             prefixes.extend(expand_os_paths(&agent.apps, os, roots));
             prefixes.extend(expand_os_paths(&agent.extension_roots, os, roots));
+            for source in &agent.sources {
+                for entry in source
+                    .binary_dirs
+                    .iter()
+                    .filter(|entry| os_matches(&entry.oses, os))
+                {
+                    if let Some(path) = expand_template(&entry.path, roots) {
+                        prefixes.push(glob_admission_prefix(path));
+                    }
+                }
+                prefixes.extend(expand_os_paths(&source.apps, os, roots));
+            }
             for entry in agent
                 .config
                 .iter()
@@ -696,20 +794,149 @@ impl ScanManifest {
     /// into one is never stated, and on Windows the PATHEXT spellings are
     /// tried for names without an extension.
     pub fn find_binary_in_dirs(&self, names: &[&str], dirs: &[PathBuf]) -> Option<PathBuf> {
+        self.find_binaries_per_dir(names, dirs).into_iter().next()
+    }
+
+    /// Enumerate one agent's runtime install sources in declared priority
+    /// order. Each channel probes its own declared space only: bundled
+    /// binaries inside its `binary_dirs` (a one-segment `*` glob expands to
+    /// every matching versioned install directory) and, where the channel
+    /// is PATH-native, `path_binaries` through the caller's search dirs
+    /// (`hostenv::search_path_dirs`).
+    ///
+    /// A `PATH` candidate is re-classified before it lands: a thin wrapper
+    /// — a symlink chain or a `#!` script whose final `exec` delegates —
+    /// resolving into another channel's declared bundle joins that channel
+    /// as an alternate launch path instead of minting a second, equivalent
+    /// source, and a wrapper whose target is denied or missing is dropped
+    /// as a broken install rather than offered as a source. A standalone
+    /// binary, or a wrapper delegating outside every declared bundle (an
+    /// npm global install, for example), stays its own channel's source.
+    ///
+    /// Channels whose probe found no launchable executable are omitted; a
+    /// `web` channel carries no local probe and is enumerated verbatim.
+    /// No binary is executed: version probing stays the host's explicit
+    /// opt-in.
+    pub fn runtime_sources(
+        &self,
+        agent_id: &str,
+        os: &str,
+        roots: &HostRoots,
+        path_dirs: &[PathBuf],
+    ) -> Vec<SourceInstance> {
+        let Some(agent) = self.agent(agent_id) else {
+            return Vec::new();
+        };
+        let mut sources: Vec<SourceInstance> = agent
+            .sources
+            .iter()
+            .map(|source| SourceInstance {
+                source_id: source.id.clone(),
+                kind: source.kind.clone(),
+                label: source.label.clone(),
+                executables: Vec::new(),
+            })
+            .collect();
+
+        // Declared bundle runtimes, one candidate per install directory.
+        for (index, source) in agent.sources.iter().enumerate() {
+            if source.binaries.is_empty() || source.binary_dirs.is_empty() {
+                continue;
+            }
+            let names: Vec<&str> = source.binaries.iter().map(String::as_str).collect();
+            let dirs = expand_source_binary_dirs(&source.binary_dirs, os, roots, self);
+            sources[index]
+                .executables
+                .extend(self.find_binaries_per_dir(&names, &dirs));
+        }
+
+        // PATH launchers, attributed after wrapper re-classification.
+        let mut claimed: BTreeSet<PathBuf> = sources
+            .iter()
+            .flat_map(|source| source.executables.iter().map(|path| lexical(path)))
+            .collect();
+        for (index, source) in agent.sources.iter().enumerate() {
+            if source.path_binaries.is_empty() {
+                continue;
+            }
+            let names: Vec<&str> = source.path_binaries.iter().map(String::as_str).collect();
+            for candidate in self.find_binaries_per_dir(&names, path_dirs) {
+                let key = lexical(&candidate);
+                if !claimed.insert(key) {
+                    continue;
+                }
+                match self.wrapper_verdict(&candidate, &agent.sources, index, os, roots) {
+                    WrapperVerdict::Drop => {}
+                    WrapperVerdict::Keep => sources[index].executables.push(candidate),
+                    WrapperVerdict::Move(destination) => {
+                        sources[destination].executables.push(candidate)
+                    }
+                }
+            }
+        }
+
+        for source in &mut sources {
+            source.executables = dedupe_paths(std::mem::take(&mut source.executables));
+        }
+        sources.retain(|source| source.available() || source.kind == "web");
+        sources
+    }
+
+    /// The first executable found per directory: `find_binary_in_dirs`
+    /// semantics collected across directories, so one versioned install
+    /// directory contributes one candidate.
+    fn find_binaries_per_dir(&self, names: &[&str], dirs: &[PathBuf]) -> Vec<PathBuf> {
         let home = user_home_from_env();
+        let mut found = Vec::new();
         for dir in dirs {
-            for name in names {
+            'dir: for name in names {
                 for candidate in binary_candidate_paths(dir, name) {
                     if self.denied(&candidate, home.as_deref()) {
                         continue;
                     }
                     if self.automatic_path_is_file(&candidate) {
-                        return Some(candidate);
+                        eprintln!("DBG find: found {}", candidate.display());
+                        found.push(candidate);
+                        break 'dir;
                     }
                 }
             }
         }
-        None
+        found
+    }
+
+    /// Where a `PATH` candidate lands: kept by its own channel, moved to
+    /// the declared channel its wrapper delegates into, or dropped when
+    /// the delegation is verifiably broken.
+    fn wrapper_verdict(
+        &self,
+        candidate: &Path,
+        sources: &[SourceEntry],
+        own_index: usize,
+        os: &str,
+        roots: &HostRoots,
+    ) -> WrapperVerdict {
+        let Some(target) = wrapper_exec_target(candidate, roots) else {
+            return WrapperVerdict::Keep;
+        };
+        let target = lexical(&target);
+        if self.denied(&target, user_home_from_env().as_deref()) || !target.is_file() {
+            return WrapperVerdict::Drop;
+        }
+        for (index, source) in sources.iter().enumerate() {
+            if index == own_index {
+                continue;
+            }
+            let dirs = expand_source_binary_dirs(&source.binary_dirs, os, roots, self);
+            if dirs.iter().any(|dir| target.starts_with(dir)) {
+                return WrapperVerdict::Move(index);
+            }
+            let apps = expand_os_paths(&source.apps, os, roots);
+            if apps.iter().any(|app| target == lexical(app)) {
+                return WrapperVerdict::Move(index);
+            }
+        }
+        WrapperVerdict::Keep
     }
 }
 
@@ -726,6 +953,203 @@ pub fn automatic_agent_execution_admitted() -> bool {
 pub fn explicit_file_exists(path: &Path) -> bool {
     fs::symlink_metadata(path)
         .is_ok_and(|metadata| metadata.file_type().is_file() && !metadata.file_type().is_symlink())
+}
+
+/// Where a re-classified `PATH` candidate lands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum WrapperVerdict {
+    /// A real binary, or a delegation this engine cannot resolve — the
+    /// candidate stays its own channel's launcher.
+    Keep,
+    /// A thin wrapper delegating into another declared channel's bundle.
+    Move(usize),
+    /// A delegation whose target is denied or missing — a broken install,
+    /// never offered as a source.
+    Drop,
+}
+
+/// Expand one channel's binary-dir entries to concrete directories. A
+/// literal template expands verbatim (os-filtered, denied locations
+/// dropped). A template with a one-segment `*` glob in one path component
+/// (`{home}/.vscode/extensions/kilocode.kilo-code-*/bin`) expands to the
+/// glob component's parent's direct children matching the pattern, each
+/// joined with the remaining literal components — one glob level over one
+/// declared directory, never a walk.
+fn expand_source_binary_dirs(
+    entries: &[PathEntry],
+    os: &str,
+    roots: &HostRoots,
+    manifest: &ScanManifest,
+) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for entry in entries.iter().filter(|entry| os_matches(&entry.oses, os)) {
+        let Some(path) = expand_template(&entry.path, roots) else {
+            continue;
+        };
+        let components: Vec<std::ffi::OsString> = lexical(&path)
+            .components()
+            .map(|component| component.as_os_str().to_os_string())
+            .collect();
+        let Some(glob_index) = components
+            .iter()
+            .position(|component| component.to_string_lossy().contains('*'))
+        else {
+            dirs.push(path);
+            continue;
+        };
+        let mut parent = PathBuf::new();
+        for component in &components[..glob_index] {
+            parent.push(component);
+        }
+        let pattern = components[glob_index].to_string_lossy();
+        let Some((prefix, suffix)) = pattern.split_once('*') else {
+            continue;
+        };
+        if manifest.denied(&parent, roots.home.as_deref())
+            || !manifest.automatic_path_is_dir(&parent)
+        {
+            continue;
+        }
+        let Ok(children) = fs::read_dir(&parent) else {
+            continue;
+        };
+        let mut matches: Vec<PathBuf> = children
+            .filter_map(|child| child.ok())
+            .filter(|child| {
+                child
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.starts_with(prefix) && name.ends_with(suffix))
+            })
+            .map(|child| child.path())
+            .filter(|child| manifest.automatic_path_is_dir(child))
+            .collect();
+        matches.sort();
+        // The literal components after the glob ride every matching child
+        // (a versioned extension directory's `bin`, for example).
+        for component in &components[glob_index + 1..] {
+            for matched in &mut matches {
+                matched.push(component);
+            }
+        }
+        dirs.extend(matches);
+    }
+    dedupe(dirs)
+        .into_iter()
+        .filter(|path| !manifest.denied(path, roots.home.as_deref()))
+        .collect()
+}
+
+/// The admitted scan prefix for one expanded source binary-dir: everything
+/// before the glob component covers every versioned child (and its literal
+/// tail) the template may expand to.
+fn glob_admission_prefix(path: PathBuf) -> PathBuf {
+    let components: Vec<std::ffi::OsString> = lexical(&path)
+        .components()
+        .map(|component| component.as_os_str().to_os_string())
+        .collect();
+    let Some(glob_index) = components
+        .iter()
+        .position(|component| component.to_string_lossy().contains('*'))
+    else {
+        return path;
+    };
+    let mut prefix = PathBuf::new();
+    for component in &components[..glob_index] {
+        prefix.push(component);
+    }
+    prefix
+}
+
+/// Resolve a discovered launcher to the executable it ultimately runs.
+/// A symlink chain resolves to its final target; a `#!` script resolves to
+/// the absolute target of its final `exec` line (quoted forms and a
+/// leading `$HOME` are unwrapped; anything else — a bare command name, a
+/// shell-variable path — is unresolvable and returns `None`). Lexical and
+/// bounded; nothing is executed.
+fn wrapper_exec_target(path: &Path, roots: &HostRoots) -> Option<PathBuf> {
+    if let Some(target) = resolve_symlink_chain(path) {
+        return Some(target);
+    }
+    let script = bounded_script_text(path)?;
+    let target_token = script.lines().rev().find_map(|line| {
+        let mut tokens = line.split_whitespace();
+        loop {
+            match tokens.next()? {
+                "exec" => break,
+                // Skip environment assignments in front of the exec
+                // (`ELECTRON_RUN_AS_NODE=1 exec …`).
+                token if token.contains('=') => continue,
+                _ => return None,
+            }
+        }
+        let raw = tokens.next()?;
+        Some(raw.trim_matches('"').trim_matches('\'').to_string())
+    })?;
+    let target = match target_token.strip_prefix("$HOME/") {
+        Some(rest) => roots.home.as_ref()?.join(rest),
+        None => PathBuf::from(&target_token),
+    };
+    if target.is_absolute() {
+        Some(target)
+    } else {
+        None
+    }
+}
+
+/// Follow a symlink chain to its final target, bounded like the engine's
+/// escape check. A plain file resolves to `None`; a chain of forty links
+/// gives up on its last target.
+fn resolve_symlink_chain(path: &Path) -> Option<PathBuf> {
+    let mut resolved = lexical(path);
+    let mut followed = false;
+    for _ in 0..40 {
+        let Ok(metadata) = fs::symlink_metadata(&resolved) else {
+            return None;
+        };
+        if !metadata.file_type().is_symlink() {
+            return followed.then_some(resolved);
+        }
+        followed = true;
+        let Ok(target) = fs::read_link(&resolved) else {
+            return None;
+        };
+        resolved = if target.is_absolute() {
+            lexical(&target)
+        } else {
+            lexical(
+                &resolved
+                    .parent()
+                    .map(|parent| parent.join(&target))
+                    .unwrap_or(target),
+            )
+        };
+    }
+    Some(resolved)
+}
+
+/// The bounded text of a launcher script: a small file starting with a
+/// shebang. Anything larger is never treated as a thin wrapper.
+fn bounded_script_text(path: &Path) -> Option<String> {
+    let metadata = fs::metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() > 64 * 1024 {
+        return None;
+    }
+    let text = fs::read_to_string(path).ok()?;
+    text.starts_with("#!").then_some(text)
+}
+
+/// Dedupe executable candidates lexically, keeping first occurrences in
+/// probe order.
+fn dedupe_paths(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut unique: Vec<PathBuf> = Vec::new();
+    for path in paths {
+        let key = lexical(&path);
+        if !unique.iter().any(|kept| lexical(kept) == key) {
+            unique.push(path);
+        }
+    }
+    unique
 }
 
 /// Expand one `{token}`-rooted path template against the host roots. A

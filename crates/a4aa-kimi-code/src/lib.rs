@@ -130,6 +130,7 @@ pub const AGENT: AgentCard = AgentCard {
         config: &["{home}/.kimi-code/config.toml"],
         detection: &["{home}/.kimi-code"],
         apps: &[],
+        sources: &[],
     },
     features: FeatureSurface {
         instructions: InstructionChannel::Compose,

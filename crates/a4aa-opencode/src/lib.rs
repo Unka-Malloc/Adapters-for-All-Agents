@@ -134,6 +134,7 @@ pub const AGENT: AgentCard = AgentCard {
             "{appdata}/opencode",
         ],
         apps: &[],
+        sources: &[],
     },
     features: FeatureSurface {
         // ACP `session/prompt` system guidance arrives through the

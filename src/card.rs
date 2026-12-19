@@ -657,6 +657,77 @@ pub struct DetectSurface {
     pub detection: &'static [&'static str],
     /// Desktop application executables that bundle this agent.
     pub apps: &'static [OsPath],
+    /// The ordered runtime install channels this agent offers, in priority
+    /// order — the surface a host's per-binding source selection reads.
+    /// Empty: the agent publishes no multi-source surface and a host keeps
+    /// its single-runtime resolution (`binaries`/`binary_dirs`/`apps`
+    /// remain the detection truth for that case).
+    pub sources: &'static [RuntimeSource],
+}
+
+/// The install channel category one [`RuntimeSource`] declares.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SourceKind {
+    /// A vendor desktop application bundle shipping the runtime binary
+    /// (ChatGPT.app's `codex`, Factory.app's `droid`).
+    DesktopApp,
+    /// A standalone command-line installation resolved on the host's
+    /// `PATH` (a package-manager or curl-installed binary).
+    Cli,
+    /// An editor/IDE extension directory bundling the runtime binary
+    /// (a VS Code marketplace install).
+    Extension,
+    /// A hosted web surface. No local binary exists, so a host renders it
+    /// as a selection target without a launchable runtime.
+    Web,
+}
+
+impl SourceKind {
+    /// The channel category's stable manifest spelling.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::DesktopApp => "desktop-app",
+            Self::Cli => "cli",
+            Self::Extension => "extension",
+            Self::Web => "web",
+        }
+    }
+}
+
+/// One ordered install channel an agent offers on this machine. Declaration
+/// order across a card's `sources` slice is priority order: a host's default
+/// source is the first channel with a healthy (launchable) runtime.
+///
+/// A channel's runtime is found in its own declared space only: bundled
+/// binaries inside `binary_dirs` (probed with the `binaries` names), the
+/// desktop bundle executables in `apps` as install markers, and — only where
+/// the channel is PATH-native — `path_binaries` resolved through the host's
+/// search dirs. A `binary_dirs` template may carry a one-segment `*` glob
+/// in one path component (`{home}/.vscode/extensions/kilocode.kilo-code-*/bin`)
+/// for versioned install directories: every matching child that hosts the
+/// binary is a candidate of this one channel, and the host ranks them; the
+/// glob's parent directory stays the admitted scan prefix.
+pub struct RuntimeSource {
+    /// Stable channel id a host persists per binding (`desktop-app`, `cli`,
+    /// `extension`, `web`). Ids are unique within one agent's slice.
+    pub id: &'static str,
+    pub kind: SourceKind,
+    /// Display suffix a host renders beside the agent name (`Desktop App`,
+    /// `Droid CLI`) — the short label of a source switcher entry.
+    pub label: &'static str,
+    /// Executable names resolved on the host's `PATH` search dirs for this
+    /// channel. A candidate found here is still re-classified first: a thin
+    /// wrapper (`exec` script or symlink) delegating into another channel's
+    /// declared bundle joins that channel instead of minting a second,
+    /// equivalent source.
+    pub path_binaries: &'static [&'static str],
+    /// Executable names probed inside this channel's `binary_dirs`.
+    pub binaries: &'static [&'static str],
+    /// App-bundle directories hosting this channel's runtime binary.
+    pub binary_dirs: &'static [OsPath],
+    /// The desktop application bundle this channel ships inside. Install
+    /// markers and wrapper-dedup roots; never themselves lane launchables.
+    pub apps: &'static [OsPath],
 }
 
 /// A path valid only on the listed platforms; an empty `oses` means all.

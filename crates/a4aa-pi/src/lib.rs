@@ -228,6 +228,7 @@ pub const AGENT: AgentCard = AgentCard {
             "{home}/.pi/agent/sessions",
         ],
         apps: &[],
+        sources: &[],
     },
     features: FeatureSurface {
         instructions: InstructionChannel::Compose,

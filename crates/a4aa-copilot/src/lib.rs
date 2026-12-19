@@ -136,6 +136,7 @@ pub const AGENT: AgentCard = AgentCard {
         config: &["{home}/.copilot/config.json"],
         detection: &["{home}/.copilot"],
         apps: &[],
+        sources: &[],
     },
     features: FeatureSurface {
         instructions: InstructionChannel::Compose,

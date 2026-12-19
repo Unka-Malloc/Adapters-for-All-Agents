@@ -91,6 +91,7 @@ pub const AGENT: AgentCard = AgentCard {
         config: &["{home}/.hermes/config.yaml"],
         detection: &["{home}/.hermes"],
         apps: &[],
+        sources: &[],
     },
     features: FeatureSurface {
         instructions: InstructionChannel::Compose,

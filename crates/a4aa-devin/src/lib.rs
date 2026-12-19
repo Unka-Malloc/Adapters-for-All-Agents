@@ -17,7 +17,7 @@ mod native;
 use a4aa::card::{
     AcpAuthKey, AgentCard, AgentSurface, AlternateLane, AttachmentSupport, CliSurface,
     DetectSurface, FeatureSurface, HistoryRoot, InstructionChannel, LiveUsage, ModelCatalog,
-    OsPath, StoreKind, UsageSurface,
+    OsPath, RuntimeSource, SourceKind, StoreKind, UsageSurface,
 };
 use a4aa::dialect::{
     CommandSurface, McpSurface, PermissionSurface, PluginSurface, SubagentSurface, Target,
@@ -182,6 +182,39 @@ pub const AGENT: AgentCard = AgentCard {
             OsPath {
                 path: "{home}/Applications/Devin.app/Contents/MacOS/Devin",
                 oses: &["macos"],
+            },
+        ],
+        sources: &[
+            // The only install channel: the desktop bundle's CLI runtime.
+            // A PATH `devin` entry (a symlink into the bundled bin
+            // directory on typical installs) delegates into this one
+            // bundle, so the agent enumerates a single source.
+            RuntimeSource {
+                id: "desktop-app",
+                kind: SourceKind::DesktopApp,
+                label: "Desktop App",
+                path_binaries: &[],
+                binaries: &["devin"],
+                binary_dirs: &[
+                    OsPath {
+                        path: "/Applications/Devin.app/Contents/Resources/app/extensions/windsurf/devin/bin",
+                        oses: &["macos"],
+                    },
+                    OsPath {
+                        path: "{home}/Applications/Devin.app/Contents/Resources/app/extensions/windsurf/devin/bin",
+                        oses: &["macos"],
+                    },
+                ],
+                apps: &[
+                    OsPath {
+                        path: "/Applications/Devin.app/Contents/MacOS/Devin",
+                        oses: &["macos"],
+                    },
+                    OsPath {
+                        path: "{home}/Applications/Devin.app/Contents/MacOS/Devin",
+                        oses: &["macos"],
+                    },
+                ],
             },
         ],
     },
@@ -408,5 +441,22 @@ mod card_tests {
                 host_env: "DEVIN_API_KEY".to_owned()
             })
         );
+    }
+
+    #[test]
+    fn the_desktop_bundle_is_the_only_runtime_source() {
+        let [desktop] = AGENT.detect.sources else {
+            panic!("devin declares exactly the desktop-app channel")
+        };
+        assert_eq!(desktop.id, "desktop-app");
+        assert_eq!(desktop.kind, a4aa::SourceKind::DesktopApp);
+        // No standalone cli channel: a PATH `devin` entry on typical
+        // installs is a symlink into the bundled bin directory, so the
+        // agent enumerates one source, not two.
+        assert!(desktop.path_binaries.is_empty());
+        assert!(desktop
+            .binary_dirs
+            .iter()
+            .all(|dir| dir.path.contains("Devin.app")));
     }
 }

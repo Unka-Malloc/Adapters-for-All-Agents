@@ -177,3 +177,393 @@ fn every_published_card_declares_its_own_scan_surface() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Runtime source enumeration: ordered channels, wrapper dedup, versioned
+// extension globs. Every fixture lives in a fresh temp home; nothing is
+// executed.
+// ---------------------------------------------------------------------------
+
+/// A fresh temp home for one test's fixtures.
+fn source_fixture_home(label: &str) -> PathBuf {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let home = std::env::temp_dir().join(format!(
+        "a4aa-sources-{label}-{}-{}",
+        std::process::id(),
+        stamp.subsec_nanos()
+    ));
+    fs::create_dir_all(&home).unwrap();
+    home
+}
+
+/// A two-channel vendor agent: the desktop bundle runtime plus a
+/// PATH-native standalone CLI.
+fn two_channel_manifest() -> ScanManifest {
+    serde_json::from_str(
+        r#"{
+            "agents": [{
+                "id": "vendor",
+                "binary_names": ["vendor"],
+                "sources": [
+                    {
+                        "id": "desktop-app",
+                        "kind": "desktop-app",
+                        "label": "Desktop App",
+                        "binaries": ["vendor"],
+                        "binary_dirs": [
+                            {"path": "{home}/Applications/Vendor.app/Contents/Resources/bin"}
+                        ],
+                        "apps": [
+                            {"path": "{home}/Applications/Vendor.app/Contents/MacOS/Vendor"}
+                        ]
+                    },
+                    {
+                        "id": "cli",
+                        "kind": "cli",
+                        "label": "Vendor CLI",
+                        "path_binaries": ["vendor"],
+                        "binaries": ["vendor"]
+                    }
+                ]
+            }]
+        }"#,
+    )
+    .unwrap()
+}
+
+fn write_executable(path: &Path) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, "synthetic").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+#[test]
+fn two_real_install_sources_enumerate_in_declared_priority_order() {
+    let home = source_fixture_home("two-real");
+    let manifest = two_channel_manifest();
+    let bundled = home
+        .join("Applications")
+        .join("Vendor.app")
+        .join("Contents")
+        .join("Resources")
+        .join("bin")
+        .join("vendor");
+    write_executable(&bundled);
+    let standalone = home.join(".local").join("bin").join("vendor");
+    write_executable(&standalone);
+
+    let roots = HostRoots::from_home(&home);
+    let sources = manifest.runtime_sources(
+        "vendor",
+        "macos",
+        &roots,
+        &[home.join(".local").join("bin")],
+    );
+    assert_eq!(
+        sources.len(),
+        2,
+        "same name, different installs: two sources"
+    );
+    assert_eq!(sources[0].source_id, "desktop-app");
+    assert_eq!(sources[0].executables, vec![bundled]);
+    assert_eq!(sources[1].source_id, "cli");
+    assert_eq!(sources[1].executables, vec![standalone]);
+    assert!(sources.iter().all(|source| source.available()));
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn a_path_wrapper_delegating_into_the_bundle_joins_that_source() {
+    let home = source_fixture_home("exec-wrapper");
+    let manifest = two_channel_manifest();
+    let bundled = home
+        .join("Applications")
+        .join("Vendor.app")
+        .join("Contents")
+        .join("Resources")
+        .join("bin")
+        .join("vendor");
+    write_executable(&bundled);
+
+    // The wrapper is the only `vendor` on PATH and execs the bundled
+    // runtime: one install, one source, the wrapper an alternate launch
+    // path — never a second, equivalent source.
+    let wrapper = home.join(".local").join("bin").join("vendor");
+    write_executable(&wrapper);
+    fs::write(
+        &wrapper,
+        format!("#!/bin/sh\nexec {} \"$@\"\n", bundled.display()),
+    )
+    .unwrap();
+
+    let roots = HostRoots::from_home(&home);
+    let sources = manifest.runtime_sources(
+        "vendor",
+        "macos",
+        &roots,
+        &[home.join(".local").join("bin")],
+    );
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].source_id, "desktop-app");
+    assert_eq!(sources[0].executables, vec![bundled.clone(), wrapper]);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_path_symlink_into_the_bundle_joins_that_source() {
+    let home = source_fixture_home("symlink");
+    let manifest = two_channel_manifest();
+    let bundled = home
+        .join("Applications")
+        .join("Vendor.app")
+        .join("Contents")
+        .join("Resources")
+        .join("bin")
+        .join("vendor");
+    write_executable(&bundled);
+
+    let link = home.join(".local").join("bin").join("vendor");
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    // A relative target keeps the fixture inside the walk's one-symlink
+    // budget the way real user installs (`~/.local/bin` → `~/Applications`)
+    // are shaped; an absolute temp-dir target would re-traverse the
+    // macOS `/var` firmlink and trip the engine's loop guard.
+    std::os::unix::fs::symlink(
+        "../../Applications/Vendor.app/Contents/Resources/bin/vendor",
+        &link,
+    )
+    .unwrap();
+
+    let roots = HostRoots::from_home(&home);
+    let sources = manifest.runtime_sources(
+        "vendor",
+        "macos",
+        &roots,
+        &[home.join(".local").join("bin")],
+    );
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].source_id, "desktop-app");
+    assert_eq!(sources[0].executables, vec![bundled, link]);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn a_wrapper_delegating_outside_every_bundle_stays_its_own_source() {
+    let home = source_fixture_home("npm-wrapper");
+    let manifest = two_channel_manifest();
+    let bundled = home
+        .join("Applications")
+        .join("Vendor.app")
+        .join("Contents")
+        .join("Resources")
+        .join("bin")
+        .join("vendor");
+    write_executable(&bundled);
+
+    // An npm-style global install: the shim execs the node_modules entry,
+    // outside every declared bundle — a distinct, healthy source.
+    let entry = home
+        .join(".local")
+        .join("lib")
+        .join("vendor")
+        .join("bin.js");
+    write_executable(&entry);
+    let wrapper = home.join(".local").join("bin").join("vendor");
+    write_executable(&wrapper);
+    fs::write(
+        &wrapper,
+        "#!/bin/sh\nexec \"$HOME/.local/lib/vendor/bin.js\" \"$@\"\n",
+    )
+    .unwrap();
+
+    let roots = HostRoots::from_home(&home);
+    let sources = manifest.runtime_sources(
+        "vendor",
+        "macos",
+        &roots,
+        &[home.join(".local").join("bin")],
+    );
+    assert_eq!(sources.len(), 2);
+    assert_eq!(sources[0].source_id, "desktop-app");
+    assert_eq!(sources[1].source_id, "cli");
+    assert_eq!(sources[1].executables, vec![wrapper]);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn a_broken_delegation_is_never_offered_as_a_source() {
+    let home = source_fixture_home("broken-wrapper");
+    let manifest = two_channel_manifest();
+    let bundled = home
+        .join("Applications")
+        .join("Vendor.app")
+        .join("Contents")
+        .join("Resources")
+        .join("bin")
+        .join("vendor");
+    write_executable(&bundled);
+
+    // The wrapper's exec target is gone: not a healthy source, and not a
+    // reason to fabricate one.
+    let wrapper = home.join(".local").join("bin").join("vendor");
+    write_executable(&wrapper);
+    fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\nexec {} \"$@\"\n",
+            home.join("Applications")
+                .join("Vendor.app")
+                .join("Contents")
+                .join("Resources")
+                .join("bin")
+                .join("gone")
+                .display()
+        ),
+    )
+    .unwrap();
+
+    let roots = HostRoots::from_home(&home);
+    let sources = manifest.runtime_sources(
+        "vendor",
+        "macos",
+        &roots,
+        &[home.join(".local").join("bin")],
+    );
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].source_id, "desktop-app");
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn versioned_extension_dirs_enumerate_as_one_channel_and_admit_their_children() {
+    let home = source_fixture_home("extension-glob");
+    let manifest: ScanManifest = serde_json::from_str(
+        r#"{
+            "agents": [{
+                "id": "kilo",
+                "binary_names": ["kilo"],
+                "sources": [
+                    {
+                        "id": "extension",
+                        "kind": "extension",
+                        "label": "VS Code Extension",
+                        "binaries": ["kilo"],
+                        "binary_dirs": [
+                            {"path": "{home}/.vscode/extensions/kilocode.kilo-code-*/bin"}
+                        ]
+                    },
+                    {
+                        "id": "cli",
+                        "kind": "cli",
+                        "label": "Kilo CLI",
+                        "path_binaries": ["kilo"]
+                    }
+                ]
+            }]
+        }"#,
+    )
+    .unwrap();
+
+    let extensions = home.join(".vscode").join("extensions");
+    let mut versioned = Vec::new();
+    for version in ["7.4.2", "7.10.0"] {
+        let dir = extensions.join(format!("kilocode.kilo-code-{version}-darwin-arm64"));
+        write_executable(&dir.join("bin").join("kilo"));
+        versioned.push(dir.join("bin").join("kilo"));
+    }
+    let standalone = home.join(".local").join("bin").join("kilo");
+    write_executable(&standalone);
+
+    let roots = HostRoots::from_home(&home);
+    // The glob's parent stays the admitted scan prefix: every matching
+    // versioned child is a location discovery may state.
+    assert!(manifest.admitted_scan_path(&versioned[0], "macos", &roots));
+
+    let sources =
+        manifest.runtime_sources("kilo", "macos", &roots, &[home.join(".local").join("bin")]);
+    assert_eq!(sources.len(), 2);
+    assert_eq!(sources[0].source_id, "extension");
+    // Every matching versioned install is a candidate of the one channel;
+    // ranking them is the host's policy, not discovery's.
+    assert_eq!(sources[0].executables.len(), 2);
+    assert!(sources[0].executables.contains(&versioned[0]));
+    assert!(sources[0].executables.contains(&versioned[1]));
+    assert_eq!(sources[1].source_id, "cli");
+    assert_eq!(sources[1].executables, vec![standalone]);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn a_web_channel_enumerates_without_a_local_probe_and_empty_channels_drop() {
+    let manifest: ScanManifest = serde_json::from_str(
+        r#"{
+            "agents": [{
+                "id": "hosted",
+                "sources": [
+                    {"id": "cli", "kind": "cli", "label": "Hosted CLI", "path_binaries": ["hosted"]},
+                    {"id": "web", "kind": "web", "label": "Web"}
+                ]
+            }]
+        }"#,
+    )
+    .unwrap();
+    let roots = HostRoots::from_home(Path::new("/nonexistent-home"));
+    let sources = manifest.runtime_sources("hosted", "macos", &roots, &[]);
+    // The cli channel found nothing and drops; the web channel is a
+    // declared selection target with no local launchable.
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].source_id, "web");
+    assert_eq!(sources[0].kind, "web");
+    assert!(!sources[0].available());
+}
+
+#[test]
+fn published_cards_project_their_channels_into_the_manifest_document() {
+    let manifest = ScanManifest::from_cards(&[a4aa_codex::card(), a4aa_factory::card()]);
+    let codex = manifest
+        .agents
+        .iter()
+        .find(|agent| agent.id == "codex")
+        .unwrap();
+    assert_eq!(
+        codex
+            .sources
+            .iter()
+            .map(|source| source.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["desktop-app", "cli"]
+    );
+    assert_eq!(
+        codex
+            .sources
+            .iter()
+            .map(|source| source.kind.as_str())
+            .collect::<Vec<_>>(),
+        vec!["desktop-app", "cli"]
+    );
+    assert_eq!(codex.sources[0].label, "Desktop App");
+    let factory = manifest
+        .agents
+        .iter()
+        .find(|agent| agent.id == "factory")
+        .unwrap();
+    assert_eq!(
+        factory
+            .sources
+            .iter()
+            .map(|source| source.label.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Desktop App", "Droid CLI"]
+    );
+    // Cards without declared channels keep the flat detection surface and
+    // project no sources.
+    let manifest = ScanManifest::from_cards(&[a4aa_pi::card()]);
+    assert!(manifest.agents[0].sources.is_empty());
+}

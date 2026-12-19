@@ -121,6 +121,7 @@ pub const AGENT: AgentCard = AgentCard {
         config: &["{home}/.commandcode/config.json"],
         detection: &["{home}/.commandcode"],
         apps: &[],
+        sources: &[],
     },
     features: FeatureSurface {
         instructions: InstructionChannel::Compose,

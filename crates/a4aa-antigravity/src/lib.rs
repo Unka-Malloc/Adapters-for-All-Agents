@@ -14,7 +14,8 @@ mod native;
 
 use a4aa::card::{
     AgentCard, AgentSurface, AttachmentSupport, CliSurface, DetectSurface, FeatureSurface,
-    HistoryRoot, InstructionChannel, LiveUsage, ModelCatalog, StoreKind, UsageSurface,
+    HistoryRoot, InstructionChannel, LiveUsage, ModelCatalog, RuntimeSource, SourceKind, StoreKind,
+    UsageSurface,
 };
 use a4aa::dialect::{
     CommandSurface, McpSurface, PermissionSurface, PluginSurface, SubagentSurface, Target,
@@ -128,6 +129,19 @@ pub const AGENT: AgentCard = AgentCard {
         ],
         detection: &["{home}/.gemini/antigravity-cli"],
         apps: &[],
+        // One drivable channel: the standalone `agy` CLI. The desktop
+        // bundle ships only IDE helpers (`agy-desktop-*`,
+        // `language_server`) and no lane-drivable CLI runtime, so it is
+        // a detection marker, not a declared runtime source.
+        sources: &[RuntimeSource {
+            id: "cli",
+            kind: SourceKind::Cli,
+            label: "AGY CLI",
+            path_binaries: &["agy"],
+            binaries: &["agy"],
+            binary_dirs: &[],
+            apps: &[],
+        }],
     },
     features: FeatureSurface {
         instructions: InstructionChannel::Compose,
@@ -236,5 +250,19 @@ mod card_tests {
             .detect
             .config
             .contains(&"{home}/.gemini/config/mcp_config.json"));
+    }
+
+    #[test]
+    fn the_standalone_cli_is_the_only_runtime_source() {
+        let [cli] = AGENT.detect.sources else {
+            panic!("antigravity declares exactly the cli channel")
+        };
+        assert_eq!(cli.id, "cli");
+        assert_eq!(cli.kind, a4aa::SourceKind::Cli);
+        assert_eq!(cli.path_binaries, ["agy"]);
+        // The desktop bundle ships no lane-drivable CLI runtime, so no
+        // desktop-app source is declared.
+        assert!(cli.binary_dirs.is_empty());
+        assert!(cli.apps.is_empty());
     }
 }

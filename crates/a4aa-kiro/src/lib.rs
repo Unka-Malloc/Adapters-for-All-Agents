@@ -143,6 +143,7 @@ pub const AGENT: AgentCard = AgentCard {
             path: "/Applications/Kiro CLI.app/Contents/MacOS/kiro-cli",
             oses: &["macos"],
         }],
+        sources: &[],
     },
     features: FeatureSurface {
         instructions: InstructionChannel::Compose,

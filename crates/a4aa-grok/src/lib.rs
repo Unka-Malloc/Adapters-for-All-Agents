@@ -132,6 +132,7 @@ pub const AGENT: AgentCard = AgentCard {
         config: &["{home}/.grok/config.toml"],
         detection: &["{home}/.grok"],
         apps: &[],
+        sources: &[],
     },
     features: FeatureSurface {
         instructions: InstructionChannel::Compose,

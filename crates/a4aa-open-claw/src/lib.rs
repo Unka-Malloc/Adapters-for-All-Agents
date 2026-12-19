@@ -135,6 +135,7 @@ pub const AGENT: AgentCard = AgentCard {
         config: &[],
         detection: &["{home}/.openclaw"],
         apps: &[],
+        sources: &[],
     },
     features: FeatureSurface {
         instructions: InstructionChannel::Compose,
