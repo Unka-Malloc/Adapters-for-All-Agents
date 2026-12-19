@@ -301,6 +301,61 @@ fn credential(home: &Path, env_name: &str) -> Option<String> {
     None
 }
 
+/// Discover every provider id declared across `<home>/.dsh/profiles/*/cordis.patch.yml`
+/// and `<home>/.local/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-llm-*`.
+///
+/// Returns an empty vector when DSH is not configured or installed under `home`
+/// — never a hardcoded fallback list.
+pub fn discover_dsh_providers_in(home: &Path) -> Vec<String> {
+    let mut providers = BTreeSet::new();
+    if let Ok(entries) = std::fs::read_dir(home.join(".dsh/profiles")) {
+        for dir in entries.flatten() {
+            let Ok(text) = std::fs::read_to_string(dir.path().join("cordis.patch.yml")) else {
+                continue;
+            };
+            let mut in_providers = false;
+            for line in text.lines() {
+                if line.starts_with("    providers:") {
+                    in_providers = true;
+                    continue;
+                }
+                if in_providers {
+                    if !line.starts_with("      ") {
+                        in_providers = false;
+                        continue;
+                    }
+                    if let Some(rest) = line.strip_prefix("      ") {
+                        if let Some(id) = rest.strip_suffix(':') {
+                            if !id.is_empty() && !id.contains(' ') {
+                                providers.insert(id.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Ok(entries) = std::fs::read_dir(dsh_plugins(home)) {
+        for dir in entries.flatten() {
+            let name = dir.file_name().to_string_lossy().to_string();
+            if !name.starts_with("dsh-llm-") {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(dir.path().join("lib/index.js")) else {
+                continue;
+            };
+            for line in text.lines().take(60) {
+                if let Some(rest) = line.split("PROVIDER = \"").nth(1) {
+                    if let Some(id) = rest.split('"').next().filter(|id| !id.is_empty()) {
+                        providers.insert(id.to_string());
+                    }
+                }
+            }
+        }
+    }
+    providers.into_iter().collect()
+}
+
 /// Resolve one provider id against every installed declaration. `lane`
 /// filters patch-declared routes to the dsh profile the caller binds
 /// (`--profile <name>`); a builtin plugin route ignores lanes because it
@@ -310,7 +365,13 @@ pub fn resolve_dsh_route(provider: &str, lane: Option<&str>) -> Option<ResolvedR
     resolve_dsh_route_in(&home(), provider, lane)
 }
 
-fn resolve_dsh_route_in(home: &Path, provider: &str, lane: Option<&str>) -> Option<ResolvedRoute> {
+/// Resolve one provider id against declarations rooted under an explicit `home`
+/// directory (hermetic for isolated tests).
+pub fn resolve_dsh_route_in(
+    home: &Path,
+    provider: &str,
+    lane: Option<&str>,
+) -> Option<ResolvedRoute> {
     let mut route = ResolvedRoute {
         provider: provider.to_string(),
         ..Default::default()

@@ -11,6 +11,7 @@
 //! [`Dialect::adapt`]: a4aa::Dialect::adapt
 
 mod native;
+pub mod tui_gateway;
 
 use a4aa::card::{
     AgentCard, AgentSurface, AttachmentSupport, DetectSurface, FeatureSurface, HistoryRoot,
@@ -19,7 +20,137 @@ use a4aa::card::{
 use a4aa::dialect::{
     CommandSurface, McpSurface, PermissionSurface, PluginSurface, SubagentSurface,
 };
+use a4aa::proto::wire_step::{WireStage, WireStep, WireStepReducer};
 use a4aa::{AdaptationPlan, AgentSpec, Dialect, MechanismSet};
+use serde_json::Value;
+
+/// Driver identifier for Hermes persistent ACP sessions.
+pub const DRIVER_ID: &str = "hermes-acp";
+
+/// Published wire format identifier for the Hermes ACP lane.
+pub const PROTOCOL_FORMAT: &str = "hermes.acp.v1";
+
+/// Runtime protocol identifier reported for Hermes ACP over stdio JSON-RPC.
+pub const RUNTIME_PROTOCOL: &str = "hermes-acp-stdio-jsonrpc";
+
+/// Wire unit identifier for normalized Hermes assistant reply text steps.
+pub const REPLY_UNIT_ID: &str = "hermes:reply";
+
+/// Canonical error code when Hermes ACP returns a different session identity than requested.
+pub const SESSION_MISMATCH_CODE: &str = "hermes_acp_session_mismatch";
+
+/// Canonical error code when Hermes ACP times out waiting for a protocol reply.
+pub const TIMEOUT_CODE: &str = "hermes_acp_timeout";
+
+/// Canonical error code when the Hermes ACP child process fails.
+pub const PROCESS_FAILED_CODE: &str = "hermes_acp_process_failed";
+
+/// Build normalized lifecycle + reply [`WireStep`] transitions for a completed Hermes turn.
+pub fn completed_wire_steps(output: &str) -> Vec<WireStep> {
+    let mut reducer = WireStepReducer::default();
+    let mut steps = reducer.advance(WireStage::Accepted);
+    steps.extend(reducer.advance(WireStage::Processing));
+    steps.extend(reducer.advance(WireStage::Responding));
+    steps.push(WireStep::Text {
+        unit_id: REPLY_UNIT_ID.to_owned(),
+        text: output.to_owned(),
+    });
+    steps.extend(reducer.advance(WireStage::Completed));
+    steps
+}
+
+/// Build normalized lifecycle + failure [`WireStep`] transitions for a failed Hermes turn.
+pub fn failed_wire_steps(code: &str, stage: &str, message: &str) -> Vec<WireStep> {
+    let mut reducer = WireStepReducer::default();
+    let mut steps = reducer.advance(WireStage::Accepted);
+    if let Some(failure) = reducer.fail(code, stage, message) {
+        steps.push(failure);
+    }
+    steps
+}
+
+/// One permission question Hermes asks the client to answer over ACP.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PermissionRequest {
+    /// The JSON request id this question must be answered on.
+    pub id: Value,
+    /// The ACP method Hermes asked the client to answer.
+    pub method: String,
+    /// The session the question belongs to, when the frame names one.
+    pub session_id: Option<String>,
+    /// The redacted summary shown to the user.
+    pub display_summary: String,
+    /// The single option id the frame offers for a one-time approval.
+    pub option_id: Option<String>,
+    /// Bounded list of requested tool names.
+    pub requested_tools: Vec<String>,
+}
+
+/// Parse one permission question out of an inbound Hermes ACP JSON-RPC frame.
+pub fn parse_permission_request(message: &Value) -> Option<PermissionRequest> {
+    let id = message.get("id")?.clone();
+    let method = message.get("method")?.as_str()?.to_owned();
+    if message.get("result").is_some() || message.get("error").is_some() {
+        return None;
+    }
+    let params = message.get("params").cloned().unwrap_or(Value::Null);
+    let mut requested_tools = params
+        .get("toolCalls")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|call| {
+            call.get("title")
+                .or_else(|| call.get("kind"))
+                .or_else(|| call.pointer("/toolCall/title"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(|name| name.chars().take(64).collect::<String>())
+        })
+        .take(8)
+        .collect::<Vec<_>>();
+    requested_tools.shrink_to_fit();
+    let option_id = params
+        .get("options")
+        .and_then(Value::as_array)
+        .and_then(|options| {
+            options
+                .iter()
+                .find(|option| {
+                    matches!(
+                        option.get("kind").and_then(Value::as_str),
+                        Some("allow_once" | "allow_always" | "allow")
+                    ) || option
+                        .get("optionId")
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| id.contains("allow"))
+                })
+                .or_else(|| options.first())
+        })
+        .and_then(|option| option.get("optionId"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let display_summary = if requested_tools.is_empty() {
+        "Hermes Agent requests permission to continue.".to_owned()
+    } else {
+        format!(
+            "Hermes Agent requests permission for: {}",
+            requested_tools.join(", ")
+        )
+    };
+    Some(PermissionRequest {
+        id,
+        method,
+        session_id: params
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        display_summary,
+        option_id,
+        requested_tools,
+    })
+}
 
 /// Native hook evidence and wire adaptation for this card.
 pub fn hook_ops() -> &'static dyn a4aa::hooks::HookOps {
@@ -74,12 +205,26 @@ pub const fn dialect() -> &'static Dialect {
 /// declared conservatively: an unresumable binding opens fresh rather than
 /// guessing at Hermes's session naming. Authentication is terminal-side
 /// (`hermes acp --setup`), never a key the host presents.
+/// Hermes ACP launch contract, including its `hermes acp --check` readiness probe.
+pub const ACP_LAUNCH: a4aa::AcpLaunchProfile = a4aa::AcpLaunchProfile {
+    spawn_args: &["acp"],
+    settings_after_spawn_args: false,
+    model_arg: None,
+    thinking_effort_env: None,
+    supported_thinking_efforts: &[],
+    allow_all_arg: None,
+    mode_arg: None,
+    mode_env: None,
+    ignored_modes: &[],
+    readiness_check: Some((&["acp", "--check"], "ACP check OK")),
+};
+
 pub const AGENT: AgentCard = AgentCard {
     id: "hermes",
     label: "Hermes Agent",
     dialect: &DIALECT,
     surface: AgentSurface::Acp {
-        prefer_load: false,
+        prefer_load: true,
         spawn_args: &["acp"],
         auth_key: None,
     },
@@ -165,7 +310,7 @@ mod tests {
         let a4aa::LaneSpec::Acp { prefer_load, .. } = spec.lane else {
             panic!("hermes drives the acp lane")
         };
-        assert!(!prefer_load);
+        assert!(prefer_load);
     }
 
     #[test]
@@ -191,5 +336,74 @@ mod tests {
             .iter()
             .any(|task| task.starts_with("moa_")));
         assert!(AGENT.usage.transcript.is_none());
+    }
+
+    #[test]
+    fn dialect_constants_and_wire_steps_match_hermes_contract() {
+        assert_eq!(DRIVER_ID, "hermes-acp");
+        assert_eq!(PROTOCOL_FORMAT, "hermes.acp.v1");
+        assert_eq!(SESSION_MISMATCH_CODE, "hermes_acp_session_mismatch");
+        assert_eq!(TIMEOUT_CODE, "hermes_acp_timeout");
+        assert_eq!(PROCESS_FAILED_CODE, "hermes_acp_process_failed");
+
+        let steps = completed_wire_steps("the recorded reply");
+        assert_eq!(
+            steps,
+            vec![
+                WireStep::Lifecycle(WireStage::Submitted),
+                WireStep::Lifecycle(WireStage::Accepted),
+                WireStep::Lifecycle(WireStage::Processing),
+                WireStep::Lifecycle(WireStage::Responding),
+                WireStep::Text {
+                    unit_id: "hermes:reply".to_owned(),
+                    text: "the recorded reply".to_owned(),
+                },
+                WireStep::Lifecycle(WireStage::Completed),
+            ]
+        );
+
+        let failed = failed_wire_steps("hermes_acp_prompt_failed", "prompt", "rejected");
+        assert_eq!(
+            failed,
+            vec![
+                WireStep::Lifecycle(WireStage::Submitted),
+                WireStep::Lifecycle(WireStage::Accepted),
+                WireStep::Failed {
+                    code: "hermes_acp_prompt_failed".to_owned(),
+                    stage: "prompt".to_owned(),
+                    message: "rejected".to_owned(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn permission_request_parses_tools_and_allow_option() {
+        let question = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "session/request_permission",
+            "params": {
+                "sessionId": "native-session",
+                "toolCalls": [
+                    {"title": "  Write src/main.rs  "},
+                    {"kind": "read"},
+                    {"toolCall": {"title": "Bash"}},
+                ],
+                "options": [
+                    {"optionId": "reject_once", "kind": "reject_once"},
+                    {"optionId": "allow_once", "kind": "allow_once"},
+                ],
+            },
+        });
+        let request = parse_permission_request(&question).expect("permission question");
+        assert_eq!(request.id, serde_json::json!(9));
+        assert_eq!(request.session_id.as_deref(), Some("native-session"));
+        assert_eq!(request.option_id.as_deref(), Some("allow_once"));
+        assert_eq!(
+            request.requested_tools,
+            ["Write src/main.rs", "read", "Bash"]
+        );
+        assert!(parse_permission_request(&serde_json::json!({"id": 9, "result": {}})).is_none());
     }
 }

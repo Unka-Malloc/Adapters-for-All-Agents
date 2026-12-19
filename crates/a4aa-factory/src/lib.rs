@@ -92,6 +92,22 @@ pub const fn dialect() -> &'static Dialect {
 /// `FACTORY_API_KEY` or WorkOS `FACTORY_TOKEN` through `{secret:}`
 /// placeholders). All three share Factory-tagged envelopes and
 /// `agent_turn_completed` turn completion.
+/// Factory Droid ACP launch contract: `--model` is intentionally omitted from
+/// `droid exec` argv because ACP model selection must flow through
+/// `session/set_config_option` to refresh per-model reasoning efforts.
+pub const ACP_LAUNCH: a4aa::AcpLaunchProfile = a4aa::AcpLaunchProfile {
+    spawn_args: &["exec", "--output-format", "acp"],
+    settings_after_spawn_args: true,
+    model_arg: None,
+    thinking_effort_env: None,
+    supported_thinking_efforts: &[],
+    allow_all_arg: Some("--skip-permissions-unsafe"),
+    mode_arg: Some("--auto"),
+    mode_env: None,
+    ignored_modes: &["default"],
+    readiness_check: None,
+};
+
 pub const AGENT: AgentCard = AgentCard {
     id: "factory",
     label: "Factory Droid",

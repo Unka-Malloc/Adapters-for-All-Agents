@@ -11,6 +11,7 @@
 //! [`Dialect::adapt`]: a4aa::Dialect::adapt
 
 mod native;
+pub mod stream_json;
 
 use a4aa::card::{
     AgentCard, AgentSurface, AttachmentSupport, CliSurface, DetectSurface, FeatureSurface,
@@ -174,7 +175,7 @@ pub const AGENT: AgentCard = AgentCard {
         seatbelted_permission: None,
         attachments: AttachmentSupport::None,
         effort: true,
-        steer: false,
+        steer: true,
         models: ModelCatalog::None,
     },
     usage: UsageSurface {

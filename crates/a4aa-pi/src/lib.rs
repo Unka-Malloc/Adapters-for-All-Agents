@@ -11,6 +11,7 @@
 //! [`Dialect::adapt`]: a4aa::Dialect::adapt
 
 mod native;
+pub mod rpc_protocol;
 
 use a4aa::card::{
     AgentCard, AgentSurface, AlternateLane, AttachmentSupport, CliSurface, CompletionDecl,
@@ -112,7 +113,7 @@ pub const AGENT: AgentCard = AgentCard {
         }),
         session_close: None,
         text_event_method: Some("message_update"),
-        text_path: Some("assistantMessageEvent.delta"),
+        text_path: Some("assistantMessageEvent[type?=text_delta].delta"),
         completion: Some(CompletionDecl {
             method: "agent_settled",
             turn_id_path: None,

@@ -98,6 +98,22 @@ pub const fn dialect() -> &'static Dialect {
 /// protocol Devin's own REPL and `-p` mode drive internally, so it is the
 /// canonical lane; hosts needing the `devin -p` batch surface build a Cli
 /// spec themselves.
+/// Devin ACP launch contract: `--process-model in-process` avoids leaking
+/// launch settings across a shared background daemon, `--model` is an option
+/// of `acp`, and `DEVIN_PERMISSION_MODE` governs ACP permission posture.
+pub const ACP_LAUNCH: a4aa::AcpLaunchProfile = a4aa::AcpLaunchProfile {
+    spawn_args: &["acp", "--process-model", "in-process"],
+    settings_after_spawn_args: true,
+    model_arg: Some("--model"),
+    thinking_effort_env: None,
+    supported_thinking_efforts: &[],
+    allow_all_arg: None,
+    mode_arg: None,
+    mode_env: Some("DEVIN_PERMISSION_MODE"),
+    ignored_modes: &[],
+    readiness_check: None,
+};
+
 pub const AGENT: AgentCard = AgentCard {
     id: "devin",
     label: "Devin CLI",

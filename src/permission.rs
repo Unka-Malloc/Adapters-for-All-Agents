@@ -204,10 +204,18 @@ fn call_kind(call: &Map<String, Value>) -> Option<&str> {
 fn requested_tools(calls: &[&Map<String, Value>]) -> Vec<String> {
     let mut tools = Vec::new();
     for call in calls {
-        let Some(name) = call_field(call, &["name", "toolName"]).map(str::trim) else {
+        let Some(name) = call_field(call, &["name", "toolName", "title"])
+            .map(str::trim)
+            .filter(|candidate| valid_tool_name(candidate))
+            .or_else(|| {
+                call_field(call, &["kind"])
+                    .map(str::trim)
+                    .filter(|candidate| valid_tool_name(candidate))
+            })
+        else {
             continue;
         };
-        if valid_tool_name(name) && !tools.iter().any(|tool| tool == name) {
+        if !tools.iter().any(|tool| tool == name) {
             tools.push(name.to_owned());
             if tools.len() == MAX_TOOLS {
                 break;

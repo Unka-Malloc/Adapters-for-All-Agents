@@ -372,6 +372,52 @@ pub enum AcpAuthKey {
     Secret(&'static str),
 }
 
+/// Vendor-native launch flags and process environment contract for an ACP
+/// server binary (`--acp`, `acp`, `exec --output-format acp`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AcpLaunchProfile {
+    /// Base ACP subcommand / arguments.
+    pub spawn_args: &'static [&'static str],
+    /// Whether CLI settings (`model_arg`, `allow_all_arg`, `mode_arg`) must
+    /// appear after `spawn_args` (subcommand options) rather than before.
+    pub settings_after_spawn_args: bool,
+    /// Optional launch-time model CLI flag (`Some("--model")`). `None` when
+    /// model selection must travel exclusively over ACP `session/set_config_option`.
+    pub model_arg: Option<&'static str>,
+    /// Optional process environment variable carrying thinking/reasoning effort
+    /// (`Some("KIMI_MODEL_THINKING_EFFORT")`).
+    pub thinking_effort_env: Option<&'static str>,
+    /// Closed vocabulary accepted by `thinking_effort_env`, when constrained.
+    pub supported_thinking_efforts: &'static [&'static str],
+    /// Optional non-interactive full-permission CLI flag (`--auto`, `--skip-permissions-unsafe`).
+    pub allow_all_arg: Option<&'static str>,
+    /// Optional CLI flag carrying autonomy/permission mode (`--auto`).
+    pub mode_arg: Option<&'static str>,
+    /// Optional process environment variable carrying permission mode (`DEVIN_PERMISSION_MODE`).
+    pub mode_env: Option<&'static str>,
+    /// Mode values representing the runtime's default baseline that should not be emitted.
+    pub ignored_modes: &'static [&'static str],
+    /// Optional CLI self-check arguments (`Some(&["acp", "--check"])`) and expected stdout marker.
+    pub readiness_check: Option<(&'static [&'static str], &'static str)>,
+}
+
+impl AcpLaunchProfile {
+    pub const fn new(spawn_args: &'static [&'static str]) -> Self {
+        Self {
+            spawn_args,
+            settings_after_spawn_args: false,
+            model_arg: None,
+            thinking_effort_env: None,
+            supported_thinking_efforts: &[],
+            allow_all_arg: None,
+            mode_arg: None,
+            mode_env: None,
+            ignored_modes: &[],
+            readiness_check: None,
+        }
+    }
+}
+
 impl AcpAuthKey {
     fn source(self) -> EnvSource {
         match self {
@@ -497,7 +543,8 @@ pub struct RpcSurface {
     /// Notification method carrying streamed text.
     pub text_event_method: Option<&'static str>,
     /// Dotted path inside that notification to the text payload — a string
-    /// leaf or an array of `{type,text}` blocks whose text concatenates.
+    /// leaf or an array of `{type,text}` blocks whose text concatenates
+    /// (supports `[field=value]` guards on segments).
     pub text_path: Option<&'static str>,
     /// Async turn completion when `prompt` only acknowledges the turn.
     pub completion: Option<CompletionDecl>,

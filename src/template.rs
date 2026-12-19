@@ -214,11 +214,35 @@ pub(crate) fn substitute(template: &Value, vars: &Vars) -> Value {
     }
 }
 
-/// Walk a dotted path into a JSON value.
+/// Walk a dotted path into a JSON value, supporting optional `[field=expected]`
+/// (required match) or `[field?=expected]` (optional-field match: admits when
+/// `field` is absent, rejects when `field` is present and differs) object
+/// guards on any segment.
 pub(crate) fn extract_path<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
     let mut cursor = value;
     for segment in path.split('.') {
-        cursor = cursor.get(segment)?;
+        if let Some((key, guard)) = segment
+            .strip_suffix(']')
+            .and_then(|rest| rest.split_once('['))
+        {
+            if !key.is_empty() {
+                cursor = cursor.get(key)?;
+            }
+            if let Some((field, expected)) = guard.split_once("?=") {
+                if let Some(actual) = cursor.get(field) {
+                    if actual.as_str() != Some(expected) {
+                        return None;
+                    }
+                }
+            } else {
+                let (field, expected) = guard.split_once('=')?;
+                if cursor.get(field)?.as_str() != Some(expected) {
+                    return None;
+                }
+            }
+        } else {
+            cursor = cursor.get(segment)?;
+        }
     }
     Some(cursor)
 }

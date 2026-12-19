@@ -428,6 +428,7 @@ pub(crate) fn session_not_found_refusal(text: &str) -> bool {
         "session expired",
         "thread not found",
         "conversation not found",
+        "trajectory not found",
     ]
     .iter()
     .any(|needle| text.contains(needle))

@@ -10,6 +10,7 @@
 //!
 //! [`Dialect::adapt`]: a4aa::Dialect::adapt
 
+pub mod cli_protocol;
 mod native;
 
 use a4aa::card::{
@@ -99,7 +100,7 @@ pub const AGENT: AgentCard = AgentCard {
             "--mode",
             "{mode}",
         ],
-        trusted_workspace_args: &[],
+        trusted_workspace_args: &["--add-dir", "{cwd}"],
         prompt_channel: PromptChannel::ArgOnly,
         stream: StreamMode::Stdio,
         resume_spawn_args: &[],

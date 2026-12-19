@@ -19,6 +19,7 @@ path = "src/bin/a4aa-dsh.rs"
 
 [dependencies]
 a4aa = { path = "../..", version = "0.6.0" }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [dev-dependencies]

@@ -11,7 +11,9 @@
 //! [`Dialect::adapt`]: a4aa::Dialect::adapt
 
 mod command_code;
+pub mod models;
 mod native;
+pub mod sdk_protocol;
 
 use a4aa::card::{
     AgentCard, AgentSurface, AlternateLane, AttachmentSupport, CompletionDecl, DetectSurface,
@@ -110,7 +112,7 @@ static SDK_RPC: RpcSurface = RpcSurface {
         params: "{}",
     }),
     text_event_method: Some("session.event"),
-    text_path: Some("event.data.message.content"),
+    text_path: Some("event[type=assistant/message].data.message.content"),
     completion: Some(CompletionDecl {
         method: "session.status",
         turn_id_path: None,

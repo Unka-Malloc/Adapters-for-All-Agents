@@ -70,10 +70,10 @@ pub mod permission;
 pub mod review;
 pub use adapter::{Adapter, AgentSession, BeforeTurn, LaneSession, PermissionHandler, TurnRequest};
 pub use card::{
-    AgentCard, AgentSurface, AlternateLane, AttachmentSupport, CliReview, CliSurface,
-    CompletionDecl, DetectSurface, FeatureSurface, HistoryRoot, InstructionChannel, LiveUsage,
-    ModelCatalog, OsPath, RpcCallDecl, RpcMcpDecl, RpcSurface, RuntimeSource, SourceKind,
-    StoreKind, TranscriptUsage, UsageSurface, UsageTemporality,
+    AcpLaunchProfile, AgentCard, AgentSurface, AlternateLane, AttachmentSupport, CliReview,
+    CliSurface, CompletionDecl, DetectSurface, FeatureSurface, HistoryRoot, InstructionChannel,
+    LiveUsage, ModelCatalog, OsPath, RpcCallDecl, RpcMcpDecl, RpcSurface, RuntimeSource,
+    SourceKind, StoreKind, TranscriptUsage, UsageSurface, UsageTemporality,
 };
 pub use catalog::{probe_model_catalog, probe_model_catalog_blocking, ModelProbe};
 pub use cli_turn::{run_cli_turn, run_cli_turn_async, CliTurn, CliTurnOutcome};

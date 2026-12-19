@@ -558,24 +558,60 @@ impl ServeLane {
             base: endpoint.base,
             auth: endpoint.auth,
         };
-        let created = match http.call("POST", "/api/session", Some(&json!({}))).await {
-            Ok(created) => created,
-            Err(error) => {
+        let session_id = if let Some(resume_id) = request
+            .resume
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        {
+            let existing = match http
+                .call("GET", &format!("/api/session/{resume_id}"), None)
+                .await
+            {
+                Ok(existing) => existing,
+                Err(error) => {
+                    let _ = child.terminate().await;
+                    return Err(AdapterError::permanent(
+                        "agent_session_not_found",
+                        "session/resume",
+                    )
+                    .with_detail(error.to_string()));
+                }
+            };
+            let verified = existing["data"]["id"]
+                .as_str()
+                .or_else(|| existing["id"].as_str())
+                .unwrap_or_default()
+                .to_owned();
+            if verified != resume_id {
                 let _ = child.terminate().await;
-                return Err(admission_error(error));
+                return Err(
+                    AdapterError::permanent("agent_session_not_found", "session/resume")
+                        .with_detail("resumed session id mismatch"),
+                );
             }
+            verified
+        } else {
+            let created = match http.call("POST", "/api/session", Some(&json!({}))).await {
+                Ok(created) => created,
+                Err(error) => {
+                    let _ = child.terminate().await;
+                    return Err(admission_error(error));
+                }
+            };
+            let session_id = created["data"]["id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            if session_id.is_empty() {
+                let _ = child.terminate().await;
+                return Err(
+                    AdapterError::permanent("agent_protocol_failed", "session/open")
+                        .with_detail("server returned no session id"),
+                );
+            }
+            session_id
         };
-        let session_id = created["data"]["id"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        if session_id.is_empty() {
-            let _ = child.terminate().await;
-            return Err(
-                AdapterError::permanent("agent_protocol_failed", "session/open")
-                    .with_detail("server returned no session id"),
-            );
-        }
         let session = ServeSession {
             http,
             session_id: session_id.clone(),

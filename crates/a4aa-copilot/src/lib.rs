@@ -83,6 +83,10 @@ pub const fn dialect() -> &'static Dialect {
 /// surface on this card. Authentication is GitHub's own `copilot login`
 /// device flow — no key an `authenticate` call can carry, so `auth_key` is
 /// `None`.
+/// GitHub Copilot ACP launch contract.
+pub const ACP_LAUNCH: a4aa::AcpLaunchProfile =
+    a4aa::AcpLaunchProfile::new(&["--acp", "--stdio", "--no-auto-update"]);
+
 pub const AGENT: AgentCard = AgentCard {
     id: "copilot",
     label: "GitHub Copilot",
