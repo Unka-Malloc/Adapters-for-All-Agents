@@ -16,7 +16,8 @@ mod native;
 use a4aa::card::{
     AcpAuthKey, AgentCard, AgentSurface, AlternateLane, AttachmentSupport, CliSurface,
     CompletionDecl, DetectSurface, EnvelopeDecl, FeatureSurface, HistoryRoot, InstructionChannel,
-    LiveUsage, ModelCatalog, RpcCallDecl, RpcSurface, RpcTransportDecl, StoreKind, UsageSurface,
+    LiveUsage, ModelCatalog, OsPath, RpcCallDecl, RpcSurface, RpcTransportDecl, StoreKind,
+    UsageSurface,
 };
 use a4aa::dialect::{
     CommandSurface, McpSurface, PermissionSurface, PluginSurface, SubagentSurface, Target,
@@ -336,10 +337,31 @@ pub const AGENT: AgentCard = AgentCard {
     detect: DetectSurface {
         binaries: &["droid"],
         processes: &["droid"],
-        binary_dirs: &[],
+        // The Factory desktop app bundles the current `droid`; a standalone
+        // install (e.g. `~/.local/bin/droid`) can lag releases behind it, so
+        // the packaged location resolves first when the app is installed.
+        binary_dirs: &[
+            OsPath {
+                path: "/Applications/Factory.app/Contents/Resources/bin",
+                oses: &["macos"],
+            },
+            OsPath {
+                path: "{home}/Applications/Factory.app/Contents/Resources/bin",
+                oses: &["macos"],
+            },
+        ],
         config: &["{home}/.factory/settings.json"],
         detection: &["{home}/.factory"],
-        apps: &[],
+        apps: &[
+            OsPath {
+                path: "/Applications/Factory.app/Contents/MacOS/Factory",
+                oses: &["macos"],
+            },
+            OsPath {
+                path: "{home}/Applications/Factory.app/Contents/MacOS/Factory",
+                oses: &["macos"],
+            },
+        ],
     },
     features: FeatureSurface {
         instructions: InstructionChannel::Compose,
