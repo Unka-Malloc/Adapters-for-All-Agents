@@ -895,7 +895,6 @@ impl ScanManifest {
                         continue;
                     }
                     if self.automatic_path_is_file(&candidate) {
-                        eprintln!("DBG find: found {}", candidate.display());
                         found.push(candidate);
                         break 'dir;
                     }
