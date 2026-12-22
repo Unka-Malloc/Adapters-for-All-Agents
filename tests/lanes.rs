@@ -1840,6 +1840,125 @@ async fn sidecar_session_options_and_structured_errors() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn sidecar_session_open_forwards_instructions_and_provider() {
+    let script = r#"
+dev=""
+prov=""
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"session/new"'*)
+      dev=$(printf '%s' "$line" | sed -n 's/.*"developerInstructions":"\([^"]*\)".*/\1/p')
+      prov=$(printf '%s' "$line" | sed -n 's/.*"provider":"\([^"]*\)".*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"rpc-inst-1"}}\n' "$id" ;;
+    *'"method":"session/prompt"'*)
+      turn_inst=$(printf '%s' "$line" | sed -n 's/.*"turnInstructions":"\([^"]*\)".*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"text":"dev=%s;prov=%s;turn=%s"}}\n' "$id" "$dev" "$prov" "$turn_inst" ;;
+  esac
+done
+"#;
+    let mut spec = rpc_spec();
+    spec.id = "custom.rpc.instructions".into();
+    let LaneSpec::Rpc(rpc) = &mut spec.lane else {
+        unreachable!()
+    };
+    rpc.session_open = Some(RpcCallSpec {
+        method: "session/new".into(),
+        params: json!({
+            "cwd": "{cwd}",
+            "developerInstructions": "{instructions}",
+            "provider": "{provider}",
+        }),
+    });
+    rpc.prompt.params = json!({
+        "sessionId": "{sessionId}",
+        "prompt": "{prompt}",
+        "turnInstructions": "{instructions}",
+    });
+    rpc.result_text_path = Some("text".into());
+    spec.command = CommandSpec {
+        program: "sh".into(),
+        args: vec!["-c".into(), script.into()],
+        cwd: None,
+        env: EnvPolicy::default(),
+    };
+
+    let mut child = tokio::process::Command::new(FIXTURE)
+        .arg("serve")
+        .arg("--trust-host-env")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("spawn a4aa serve");
+    let (notice_tx, _notice_rx) = mpsc::unbounded_channel();
+    let delegate = Arc::new(SidecarEvents {
+        notifications: notice_tx,
+        permission_granted: std::sync::atomic::AtomicBool::new(false),
+    });
+    let peer = JsonRpcPeer::spawn(
+        child.stdout.take().unwrap(),
+        child.stdin.take().unwrap(),
+        delegate,
+        a4aa::observe::none(),
+        a4aa::framing::DEFAULT_MAX_MESSAGE_BYTES,
+    );
+
+    let opened = peer
+        .call(
+            "session/open",
+            json!({
+                "spec": serde_json::to_value(&spec).unwrap(),
+                "options": {
+                    "instructions": "Charter: tiered severity policy",
+                    "provider": "openai"
+                }
+            }),
+        )
+        .await
+        .expect("session/open with instructions");
+    let sid = opened["sessionId"].as_str().expect("sessionId");
+    let prompted = peer
+        .call(
+            "session/prompt",
+            json!({"sessionId": sid, "text": "audit this"}),
+        )
+        .await
+        .expect("session/prompt");
+    assert_eq!(
+        prompted["text"],
+        "dev=Charter: tiered severity policy;prov=openai;turn=Charter: tiered severity policy"
+    );
+
+    // Whitespace-only instructions/provider are treated as absent so
+    // optional template fields drop cleanly instead of sending blanks.
+    let blank = peer
+        .call(
+            "session/open",
+            json!({
+                "spec": serde_json::to_value(&spec).unwrap(),
+                "options": {"instructions": "   ", "provider": ""}
+            }),
+        )
+        .await
+        .expect("session/open with blank instructions");
+    let blank_sid = blank["sessionId"].as_str().expect("sessionId");
+    let blank_prompted = peer
+        .call(
+            "session/prompt",
+            json!({"sessionId": blank_sid, "text": "audit this"}),
+        )
+        .await
+        .expect("session/prompt blank");
+    assert_eq!(blank_prompted["text"], "dev=;prov=;turn=");
+
+    peer.close().await;
+    let _ = child.kill().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn sidecar_eof_during_establishment_terminates_the_establishing_agent() {
     struct FixtureCleanup(Vec<libc::pid_t>);
     impl Drop for FixtureCleanup {
@@ -2358,4 +2477,99 @@ for line in sys.stdin:
     })
     .await
     .expect("notification-style cancel did not follow the documented contract");
+}
+
+/// The prompt result reports the session's id in the agent's own store
+/// as it stands after the turn: a cli lane can learn it only inside the
+/// turn — a `sessionIdPath` match on the stream — so the open result
+/// carries `""` while the prompt answer must name the observed id.
+#[cfg(unix)]
+#[tokio::test]
+async fn sidecar_prompt_result_reports_the_session_id_learned_in_the_turn() {
+    let mut child = tokio::process::Command::new(FIXTURE)
+        .arg("serve")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("spawn a4aa serve");
+    let (notice_tx, _notice_rx) = mpsc::unbounded_channel();
+    let delegate = Arc::new(SidecarEvents {
+        notifications: notice_tx,
+        permission_granted: std::sync::atomic::AtomicBool::new(false),
+    });
+    let peer = JsonRpcPeer::spawn(
+        child.stdout.take().unwrap(),
+        child.stdin.take().unwrap(),
+        delegate,
+        a4aa::observe::none(),
+        a4aa::framing::DEFAULT_MAX_MESSAGE_BYTES,
+    );
+
+    let mut spec = cli_spec(
+        "sh",
+        vec!["{prompt}".into()],
+        PromptChannel::ArgOnly,
+        StreamMode::Stdio,
+        None,
+    );
+    spec.command.args = vec![
+        "-c".into(),
+        "printf '{\"session_id\":\"cli-native-1\",\"type\":\"result\",\"text\":\"done\"}\\n'"
+            .into(),
+        "sh".into(),
+    ];
+    let LaneSpec::Cli(cli) = &mut spec.lane else {
+        unreachable!()
+    };
+    cli.json_lines = true;
+    cli.session_id_path = Some("session_id".into());
+    cli.result_selector = Some("result".into());
+    cli.result_path = Some("text".into());
+
+    let opened = peer
+        .call(
+            "session/open",
+            json!({"spec": serde_json::to_value(&spec).unwrap()}),
+        )
+        .await
+        .expect("session/open");
+    // Nothing observed yet — no id is invented at open.
+    assert_eq!(opened["nativeSessionId"], json!(""), "{opened}");
+    let session_id = opened["sessionId"].as_str().unwrap().to_owned();
+
+    let outcome = peer
+        .call(
+            "session/prompt",
+            json!({"sessionId": session_id, "text": "run", "includeNativeSessionId":true}),
+        )
+        .await
+        .expect("session/prompt");
+    assert_eq!(outcome["stopReason"], "end_turn");
+    assert_eq!(
+        outcome["nativeSessionId"],
+        json!("cli-native-1"),
+        "the turn-observed store id must ride the prompt result: {outcome}"
+    );
+
+    let plain = peer
+        .call(
+            "session/prompt",
+            json!({"sessionId":session_id, "text":"normal"}),
+        )
+        .await
+        .expect("legacy prompt");
+    assert_eq!(
+        serde_json::from_value::<a4aa::TurnOutcome>(plain)
+            .unwrap()
+            .text,
+        "done"
+    );
+
+    peer.call("session/close", json!({"sessionId": session_id}))
+        .await
+        .expect("session/close");
+    peer.close().await;
+    let _ = child.kill().await;
 }

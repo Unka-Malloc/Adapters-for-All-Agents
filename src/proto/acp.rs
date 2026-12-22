@@ -1761,28 +1761,25 @@ mod protocol_failure_tests {
         assert_eq!(mapped.retry_after_ms, Some(30_000));
     }
 
-    /// Recorded OpenCode refusal: a sanitized excerpt of the server's ACP
-    /// error keeps its JSON-RPC code (-32603, not AuthRequired), message and
-    /// cause type. The free-usage exhaustion must surface as a quota
-    /// refusal so custody can fail over instead of recording a generic
-    /// protocol failure.
+    /// A quota refusal can arrive under an internal JSON-RPC error.
     #[test]
-    fn recorded_opencode_quota_refusal_on_internal_error_is_quota_exhausted() {
-        const FIXTURE: &str = include_str!("../../tests/fixtures/opencode-acp-quota-refusal.json");
-        let fixture: Value = serde_json::from_str(FIXTURE).expect("recorded refusal fixture");
-        let recorded = &fixture["recorded_error"];
-        let code = recorded["code"].as_i64().expect("error code") as i32;
+    fn synthetic_opencode_quota_refusal_on_internal_error_is_quota_exhausted() {
+        const FIXTURE: &str =
+            include_str!("../../tests/fixtures/opencode-acp-quota-refusal-synthetic.json");
+        let fixture: Value = serde_json::from_str(FIXTURE).expect("synthetic refusal fixture");
+        let refusal = &fixture["error"];
+        let code = refusal["code"].as_i64().expect("error code") as i32;
         assert_ne!(
             code,
             i32::from(agent_client_protocol::ErrorCode::AuthRequired),
-            "the incident was an InternalError, which the old auth-only branch missed"
+            "the fixture models an InternalError, not an auth failure"
         );
         let error = agent_client_protocol::Error::new(
             code,
-            recorded["message"].as_str().expect("refusal message"),
+            refusal["message"].as_str().expect("refusal message"),
         )
         .data(serde_json::json!({
-            "type": recorded["cause_type"].as_str().expect("cause type"),
+            "type": refusal["data"]["type"].as_str().expect("cause type"),
         }));
         let mapped = protocol_failure("session/prompt", error, false);
         assert_eq!(mapped.code, "agent_quota_exhausted");

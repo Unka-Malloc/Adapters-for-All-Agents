@@ -202,7 +202,7 @@ fn permission_operator_projects_one_shot_evidence_and_encodes_fail_closed() {
                     "name": "run_command",
                     "kind": "execute",
                     "title": "private-argument",
-                    "rawInput": {"token": "sk-hidden"},
+                    "rawInput": {"token": "private-input-canary"},
                 },
                 "options": options,
             },

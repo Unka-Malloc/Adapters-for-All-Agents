@@ -1272,10 +1272,10 @@ mod tests {
 
     #[test]
     fn empty_assistant_envelope_keeps_a_quota_refusal_certain_and_retryable() {
-        // Captured shape: OpenCode's free tier accepts the prompt, creates an
+        // A synthetic refusal accepts the prompt, creates an
         // assistant envelope with no content and no usage, then posts the
         // terminal idle record carrying the typed 429 refusal.
-        let marker = 1_793_006_888_649u64;
+        let marker = 1_000u64;
         let messages = vec![
             json!({
                 "type": "idle", "outcome": "failed",

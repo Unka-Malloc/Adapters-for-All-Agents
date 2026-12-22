@@ -1,0 +1,11 @@
+{
+  "synthetic": true,
+  "description": "Hand-authored ACP JSON-RPC error shape for a quota refusal. The values are fabricated for protocol-classification coverage from public, user-facing protocol fields: the JSON-RPC internal-error code, OpenCode's quota cause type, and public subscription wording. No capture, account, session, host, timestamp, usage event, or operational feed data is represented.",
+  "error": {
+    "code": -32603,
+    "message": "AI.Error: Free usage limit reached. Subscribe to OpenCode Go to keep going: https://opencode.ai/go",
+    "data": {
+      "type": "AI.Error.QuotaExceeded"
+    }
+  }
+}

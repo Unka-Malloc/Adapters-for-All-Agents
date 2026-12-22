@@ -34,8 +34,8 @@ crate's adapters verbatim — one subprocess per host process.
 | Method | Params | Result |
 | --- | --- | --- |
 | `ping` | `{}` | `{protocol: "a4aa.v1", version: <crate version>}` |
-| `session/open` | `{spec: AgentSpec, cwd?, env?: {K: V}, resume?, options?: {model?, mode?, effort?, permission?}}` | `{sessionId, nativeSessionId, capabilities, agentInfo, sessionState}` |
-| `session/prompt` | `{sessionId, text, model?, effort?}` | `TurnOutcome` (`{stopReason, text?, usage?}`) |
+| `session/open` | `{spec: AgentSpec, cwd?, env?: {K: V}, resume?, options?: {model?, mode?, effort?, permission?, instructions?, provider?}}` | `{sessionId, nativeSessionId, capabilities, agentInfo, sessionState}` |
+| `session/prompt` | `{sessionId, text, model?, effort?, includeNativeSessionId?}` | `TurnOutcome` by default, plus `nativeSessionId` when explicitly requested |
 | `session/cancel` | `{sessionId}` | `{}` |
 | `session/close` | `{sessionId}` | `{}` (idempotent) |
 
@@ -62,6 +62,12 @@ A spec's `command.env` policy is checked before spawn:
 documented in `model.rs`): `id`, `clientName?`, `command{program,args,cwd?,
 env}`, `maxOutputBytes?`, plus the flattened lane — `"lane": "acp" | "rpc" |
 "cli" | "serve"` with the lane's own fields.
+
+Set `includeNativeSessionId: true` to read the native id after the turn.
+Some CLI sessions only learn this id from turn output. Until it is known
+the field is empty. Omit the flag for strict `TurnOutcome` readers.
+Nonblank `instructions` and `provider` options supply the corresponding
+template placeholders for lanes that use them.
 
 Session options select the agent's model, reasoning effort, execution mode,
 and permission preset. A lane rejects unsupported selectors before starting

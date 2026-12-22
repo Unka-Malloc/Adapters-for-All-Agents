@@ -5,9 +5,9 @@
 //!
 //! - `session/open`   `{spec: AgentSpec, cwd?, env?, resume?, options?}`
 //!   → `{sessionId, nativeSessionId, capabilities, agentInfo?, sessionState?}`
-//!   where `options` is `{model?, mode?, effort?, permission?}` applied
-//!   after session establishment on lanes that support it.
-//! - `session/prompt` `{sessionId, text, model?, effort?}` → `TurnOutcome`
+//!   where `options` is `{model?, mode?, effort?, permission?, instructions?, provider?}`.
+//! - `session/prompt` `{sessionId, text, model?, effort?, includeNativeSessionId?}`
+//!   returns `TurnOutcome`, extended with `nativeSessionId` only on request.
 //! - `session/cancel` `{sessionId}` → `{}`
 //! - `session/close`  `{sessionId}` → `{}`
 //! - `ping`           `{}` → `{protocol: "a4aa.v1", version}`
@@ -349,6 +349,15 @@ impl SidecarDelegate {
                 .get("permission")
                 .and_then(Value::as_str)
                 .map(str::to_owned);
+            let nonblank = |key: &str| {
+                options
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.trim().is_empty())
+                    .map(str::to_owned)
+            };
+            request.config.instructions = nonblank("instructions");
+            request.config.provider = nonblank("provider");
         }
 
         let id = format!(
@@ -510,7 +519,13 @@ impl SidecarDelegate {
             })
             .await
             .map_err(|error| adapter_error(&error))?;
-        Ok(serde_json::to_value(outcome).unwrap_or(Value::Null))
+        let mut result = serde_json::to_value(outcome).unwrap_or(Value::Null);
+        // TurnOutcome readers reject unknown fields. Only opted-in clients
+        // receive an id that the lane may have learned during this turn.
+        if params.get("includeNativeSessionId") == Some(&Value::Bool(true)) {
+            result["nativeSessionId"] = json!(session.session_id());
+        }
+        Ok(result)
     }
 
     async fn session_cancel(&self, params: Value) -> Result<Value, RpcErrorObject> {

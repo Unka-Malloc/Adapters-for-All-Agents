@@ -290,7 +290,7 @@ mod tests {
                     "name": "run_command",
                     "kind": "execute",
                     "title": "private-argument",
-                    "rawInput": {"command": "curl -H 'Authorization: Bearer sk-secret'"},
+                    "rawInput": {"command": "curl -H 'Authorization: Bearer private-input-canary'"},
                 },
                 "options": [
                     {"optionId": "always", "kind": "allow_always", "name": "Always"},
@@ -309,7 +309,7 @@ mod tests {
             "Permission requested for run_command"
         );
         assert!(!request.display_summary.contains("private-argument"));
-        assert!(!request.display_summary.contains("sk-secret"));
+        assert!(!request.display_summary.contains("private-input-canary"));
         assert_eq!(
             request.action_digest,
             <[u8; 32]>::from(Sha256::digest(serde_json::to_vec(&frame).unwrap()))
