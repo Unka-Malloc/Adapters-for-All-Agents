@@ -27,7 +27,7 @@ pub const NATIVE: NativeCapability = NativeCapability {
     },
     mcp: McpRegistration {
         mechanism: McpMechanism::ConfigKey,
-        detail: ".factory/settings.json mcp (adapted merge)",
+        detail: ".factory/mcp.json#mcpServers",
     },
     config: ConfigLocations {
         settings: "{home}/.factory/settings.json",

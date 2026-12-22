@@ -42,7 +42,7 @@ pub fn review_ops() -> &'static dyn a4aa::review::ReviewOps {
 
 pub use native::{native, NATIVE};
 
-/// The `factory` dialect: Factory Droid AGENTS.md, skills, commands, droid subagents, settings MCP.
+/// The `factory` dialect: Factory Droid AGENTS.md, skills, commands, droid subagents and MCP.
 pub const DIALECT: Dialect = Dialect {
     id: "factory",
     hooks: a4aa::hooks::harnesses::FACTORY.surface,
@@ -56,10 +56,10 @@ pub const DIALECT: Dialect = Dialect {
     plugins: PluginSurface::None,
     permissions: PermissionSurface::None,
     mcp: McpSurface::JsonMerge {
-        file: ".factory/settings.json",
+        file: ".factory/mcp.json",
         scope: ArtifactScope::UserHome,
-        key: "mcp",
-        adapted: true,
+        key: "mcpServers",
+        adapted: false,
     },
     native_profiles: false,
 };
@@ -366,7 +366,7 @@ pub const AGENT: AgentCard = AgentCard {
                 oses: &["macos"],
             },
         ],
-        config: &["{home}/.factory/settings.json"],
+        config: &["{home}/.factory/settings.json", "{home}/.factory/mcp.json"],
         detection: &["{home}/.factory"],
         apps: &[
             OsPath {

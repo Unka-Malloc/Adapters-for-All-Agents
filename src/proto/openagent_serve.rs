@@ -15,7 +15,7 @@ use std::collections::HashSet;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ServeFlavor {
     /// OpenCode v1 (`?directory=<cwd>` query routing; `provider/model` splitting).
-    OpenCodeV1,
+    OpenCodeDirectoryQuery,
     /// Kilo Code (`{"directory": "<cwd>"}` session body; `kilo` gateway free-route
     /// preservation and `variant` reasoning effort).
     KiloCode,
@@ -411,7 +411,7 @@ pub fn build_message_body(
                     "modelID": model
                 });
             }
-            ServeFlavor::OpenCodeV1 | ServeFlavor::KiloCode => {
+            ServeFlavor::OpenCodeDirectoryQuery | ServeFlavor::KiloCode => {
                 if let Some((provider, model_id)) = model.split_once('/') {
                     if !provider.is_empty() && !model_id.is_empty() {
                         body["model"] = json!({
@@ -440,7 +440,7 @@ pub fn build_message_body(
 /// Build the `POST /session` request body for `flavor`.
 pub fn build_create_session_body(flavor: ServeFlavor, cwd: &str) -> Value {
     match flavor {
-        ServeFlavor::OpenCodeV1 => json!({}),
+        ServeFlavor::OpenCodeDirectoryQuery => json!({}),
         ServeFlavor::KiloCode => {
             if cwd.trim().is_empty() {
                 json!({})
@@ -580,7 +580,7 @@ mod tests {
         assert_eq!(kilo_body["system"], "be brief");
 
         let opencode_body = build_message_body(
-            ServeFlavor::OpenCodeV1,
+            ServeFlavor::OpenCodeDirectoryQuery,
             "hi",
             Some("anthropic/claude-sonnet-4"),
             None,

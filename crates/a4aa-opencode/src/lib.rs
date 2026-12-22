@@ -11,6 +11,7 @@
 //! [`Dialect::adapt`]: a4aa::Dialect::adapt
 
 pub mod cli_json;
+mod contract;
 mod native;
 
 use a4aa::proto::openagent_serve::{ServeErrorCodes, ServeFlavor, ServePolicy};
@@ -26,7 +27,7 @@ pub const EXECUTABLE_ENVIRONMENT: &[&str] = &["OPENCODE_BIN"];
 /// OpenCode v1 loopback HTTP + SSE `serve` endpoint policy.
 pub const SERVE_SPEC: ServePolicy = ServePolicy {
     identity: "opencode_serve",
-    flavor: ServeFlavor::OpenCodeV1,
+    flavor: ServeFlavor::OpenCodeDirectoryQuery,
     default_port: 24173,
     port_range_span: 16,
     default_host: "127.0.0.1",
@@ -35,7 +36,7 @@ pub const SERVE_SPEC: ServePolicy = ServePolicy {
     config_path: "/config",
     provider_path: "/provider",
     state_dir: "opencode-serve",
-    state_schema_version: "v0.0.1:opencode-serve-2",
+    state_schema_version: contract::SERVE_STATE,
     default_health_timeout_ms: 45_000,
     reserved_ports: RESERVED_PORTS,
     executable_environment: EXECUTABLE_ENVIRONMENT,
