@@ -25,6 +25,7 @@
 //!
 //! [`Dialect::adapt`]: a4aa::Dialect::adapt
 
+mod contract;
 mod native;
 
 use a4aa::proto::openagent_serve::{ServeErrorCodes, ServeFlavor, ServePolicy};
@@ -51,7 +52,7 @@ pub const SERVE_SPEC: ServePolicy = ServePolicy {
     config_path: "/config",
     provider_path: "/provider",
     state_dir: "kilo-code-serve",
-    state_schema_version: "v0.0.1:kilo-code-serve-2",
+    state_schema_version: contract::SERVE_STATE,
     default_health_timeout_ms: 45_000,
     reserved_ports: RESERVED_PORTS,
     executable_environment: EXECUTABLE_ENVIRONMENT,

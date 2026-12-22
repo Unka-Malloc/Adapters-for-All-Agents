@@ -8,10 +8,12 @@
 
 use serde_json::{json, Value};
 
-/// Whether `--version` stdout identifies an OpenCode v2.x CLI installation.
-pub fn is_v2_version_output(stdout: &str) -> bool {
+/// Whether `--version` identifies a CLI with the NDJSON execution lane.
+pub fn supports_ndjson_run(stdout: &str) -> bool {
     let trimmed = stdout.trim();
-    trimmed.starts_with("opencode v2.") || trimmed.starts_with("2.")
+    crate::contract::NDJSON_VERSION_PREFIXES
+        .iter()
+        .any(|prefix| trimmed.starts_with(prefix))
 }
 
 /// Whether turn parameters request autonomous (`--auto`) execution in OpenCode v2.
@@ -193,9 +195,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn v2_ndjson_keeps_text_across_tool_steps_and_classifies_http_errors() {
-        assert!(is_v2_version_output("opencode v2.1.0\n"));
-        assert!(!is_v2_version_output("opencode v1.4.2\n"));
+    fn ndjson_keeps_text_across_tool_steps_and_classifies_http_errors() {
+        assert!(supports_ndjson_run("opencode v2.1.0\n"));
+        assert!(supports_ndjson_run("2.1.0\n"));
+        assert!(!supports_ndjson_run("opencode v1.4.2\n"));
+        assert!(!supports_ndjson_run("20.1.0"));
         let mut turn = CliJsonTurn::default();
         assert_eq!(
             turn.consume(&json!({"type":"text","sessionID":"sess-a","part":{"text":"one "}})),

@@ -38,9 +38,9 @@ const CAPTURE_MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 /// Sentinel lines bracketing the `env` dump so MOTD, prompt, and rc-file
 /// noise on stdout can be filtered out.
 #[cfg(unix)]
-const CAPTURE_BEGIN: &str = "__A4AA_USER_SHELL_ENV_BEGIN_V1__";
+const CAPTURE_BEGIN: &str = "__A4AA_USER_SHELL_ENV_BEGIN__";
 #[cfg(unix)]
-const CAPTURE_END: &str = "__A4AA_USER_SHELL_ENV_END_V1__";
+const CAPTURE_END: &str = "__A4AA_USER_SHELL_ENV_END__";
 /// Reader-poll interval while the capture is in flight.
 #[cfg(unix)]
 const CAPTURE_POLL_INTERVAL: Duration = Duration::from_millis(10);

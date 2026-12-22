@@ -28,6 +28,29 @@ fn support(plan: &AdaptationPlan, item: &str) -> Option<Support> {
 }
 
 #[test]
+fn factory_mcp_uses_its_own_native_document() {
+    let mut set = MechanismSet::default();
+    set.mcp_servers
+        .insert("fs".into(), serde_json::json!({"command": "fs-mcp"}));
+    let plan = a4aa_factory::adapt(&set);
+    assert_eq!(plan.artifacts.len(), 1);
+    let artifact = &plan.artifacts[0];
+    assert_eq!(artifact.scope, ArtifactScope::UserHome);
+    assert_eq!(artifact.path, std::path::Path::new(".factory/mcp.json"));
+    assert_eq!(artifact.mode, WriteMode::JsonMerge { at: String::new() });
+    let fragment: serde_json::Value = serde_json::from_str(&artifact.content).unwrap();
+    assert_eq!(
+        fragment,
+        serde_json::json!({"mcpServers":{"fs":{"command":"fs-mcp"}}})
+    );
+    assert_eq!(support(&plan, "mcp-servers"), Some(Support::Native));
+    assert_eq!(
+        a4aa_factory::NATIVE.config.settings,
+        "{home}/.factory/settings.json"
+    );
+}
+
+#[test]
 fn kilo_nonempty_mechanisms_use_kilo_paths_and_merge_contracts() {
     let set: MechanismSet = serde_json::from_value(serde_json::json!({
         "hooks": [

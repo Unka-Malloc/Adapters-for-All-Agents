@@ -521,7 +521,7 @@ fn emit_mcp(dialect: &Dialect, set: &MechanismSet, plan: &mut AdaptationPlan) {
             key,
             adapted,
         } => {
-            let fragment = serde_json::json!({ key: set.mcp_servers });
+            let fragment = serde_json::json!({ (key): set.mcp_servers });
             plan.push(
                 scope,
                 file,
