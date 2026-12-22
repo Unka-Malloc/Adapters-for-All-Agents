@@ -21,9 +21,13 @@ is `docs/sidecar-protocol.md` in the source repository.
 1. `session/open` `{spec, cwd?, env?, resume?, options?}` →
    `{sessionId, nativeSessionId, capabilities, agentInfo, sessionState}`.
    The `spec` is the same `AgentSpec` an SDK host materializes, carried as
-   a host-owned document.
-2. `session/prompt` `{sessionId, text, model?, effort?}` → `TurnOutcome`;
-   `session/event` notifications stream while the turn runs.
+   a host-owned document. Pass nonblank `options.instructions` and
+   `options.provider` for lanes that use the corresponding placeholders.
+2. `session/prompt` `{sessionId, text, model?, effort?, includeNativeSessionId?}`
+   returns `TurnOutcome`; `session/event` notifications stream while the
+   turn runs. Set `includeNativeSessionId: true` to add `nativeSessionId`
+   to the response when the lane learns it during the turn. The field is
+   empty before discovery. Omit the flag for strict `TurnOutcome` readers.
 3. `session/cancel` `{sessionId}` — id-bearing request only; the
    notification form is ignored by design.
 4. `session/close` `{sessionId}` — idempotent; acknowledges after process
