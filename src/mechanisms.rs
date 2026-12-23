@@ -28,7 +28,7 @@ use crate::error::AdapterError;
 
 // ------------------------- semantic declarations -------------------------
 
-pub use ahe::install::{HookDecl, HookEvent, HookIntent};
+pub use crate::hooks::{HookDecl, HookEvent, HookIntent};
 
 /// Standing rules materialized into the agent's rules/instructions file.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -155,7 +155,7 @@ impl MechanismSet {
         merge_named(&mut self.commands, other.commands, |d| &d.name);
         merge_named(&mut self.subagents, other.subagents, |d| &d.name);
         merge_named(&mut self.plugins, other.plugins, |d| &d.id);
-        ahe::install::merge(&mut self.hooks, other.hooks);
+        crate::hooks::merge(&mut self.hooks, other.hooks);
         if let Some(permissions) = other.permissions {
             self.permissions = Some(permissions);
         }
@@ -244,7 +244,7 @@ impl MechanismSet {
                 return Err(malformed("duplicate plugin id"));
             }
         }
-        if let Err(item) = ahe::install::validate(&self.hooks) {
+        if let Err(item) = crate::hooks::validate(&self.hooks) {
             return Err(malformed(item));
         }
         for name in self.mcp_servers.keys() {

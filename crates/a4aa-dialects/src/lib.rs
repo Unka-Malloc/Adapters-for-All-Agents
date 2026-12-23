@@ -88,11 +88,35 @@ pub fn card(name: &str) -> Option<&'static AgentCard> {
     CARDS.iter().find(|(n, _)| *n == name).map(|(_, c)| *c)
 }
 
+/// Resolve the same aliases used by execution, without launching a session.
+pub fn hook_ops(name: &str) -> Option<&'static dyn a4aa::hooks::HookOps> {
+    let id = if name == "generic" || name == "kimi" {
+        name
+    } else {
+        card_by_alias(name)?.id
+    };
+    a4aa::hooks::operator(id)
+}
+
+pub fn artifact_ops(name: &str) -> Option<&'static dyn a4aa::artifact::ArtifactOps> {
+    Some(card_by_alias(name)?)
+}
+
+/// Restricted fresh, tool-disabled launch evidence for a published card.
+pub fn review_ops(name: &str) -> Option<&'static dyn a4aa::review::ReviewOps> {
+    Some(card_by_alias(name)?)
+}
+
 /// Resolve a published card id or its established CLI target spelling.
 /// The returned spec is sanitized; host inheritance requires a separate
 /// explicit grant through the returned card.
 pub fn by_id_or_alias(id: &str) -> Option<(&'static AgentCard, a4aa::AgentSpec, &'static Dialect)> {
-    let card = card(match id {
+    let card = card_by_alias(id)?;
+    Some((card, card.spec(), card.dialect))
+}
+
+fn card_by_alias(id: &str) -> Option<&'static AgentCard> {
+    card(match id {
         "claude-code" => "claude",
         "deepseek-harness" => "dsh",
         "kilo-code" => "kilocode",
@@ -100,8 +124,7 @@ pub fn by_id_or_alias(id: &str) -> Option<(&'static AgentCard, a4aa::AgentSpec, 
         "command-code" => "commandcode",
         "open-claw" => "openclaw",
         canonical => canonical,
-    })?;
-    Some((card, card.spec(), card.dialect))
+    })
 }
 
 /// Every published `(name, card)` pair.

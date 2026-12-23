@@ -91,7 +91,7 @@ Primary lane on each card (capability-ordered, plugin surfaces dropped):
 | claude | 2026-10-21 | config-key | `.mcp.json mcpServers` (project, not adapted) | `{home}/.claude/settings.json` | `{home}/.claude/settings.json hooks` | `{home}/.claude/settings.json permissions.defaultMode` | — |
 | codex | 2026-10-24 | config-key | `codex app-server -c mcp_servers.<name>.{command,args,env_vars}`; `default_tools_approval_mode` only for servers named in `mcpConfig.toolsApprovalServers`; config.toml `[mcp_servers]` | `{home}/.codex/config.toml` | `{home}/.codex/hooks.json` | sandbox flags | `model/list` |
 | commandcode | 2026-10-21 | unsupported | `McpSurface::None` | `{home}/.commandcode/config.json` | `{home}/.commandcode/settings.json hooks` | `--permission-mode` | `command-code --list-models` |
-| copilot | 2026-10-25 | config-key | `.copilot/mcp-config.json mcpServers`; `--additional-mcp-config` per session | `{home}/.copilot/settings.json` | `{home}/.copilot/hooks/*.json — {version:1,hooks:{Event:[{type,bash,timeoutSec}]}}, unadapted` | flag-based, not a selector | — |
+| copilot | 2026-10-25 | config-key | `.copilot/mcp-config.json mcpServers`; `--additional-mcp-config` per session | `{home}/.copilot/settings.json` | `{home}/.copilot/hooks/*.json` | flag-based, not a selector | — |
 | cursor | 2026-10-21 | config-key | `.cursor/mcp.json mcpServers` | `{home}/.cursor/cli-config.json` | `{home}/.cursor/hooks.json` | `{home}/.cursor/cli-config.json permissions` | model-id suffix |
 | devin | 2026-10-21 | config-key | `.config/devin/mcp_config.json mcpServers` | `{home}/.config/devin/config.json` | `{home}/.config/devin/config.json hooks` | `--permission-mode` | `devin models` |
 | dsh | 2026-10-26 | unsupported | `McpSurface::None` | `{home}/.dsh/.credentials.yaml` | — | — | ACP `session/new` configOptions; Command Code route provisioned by `a4aa-dsh mount` |
@@ -113,7 +113,7 @@ Primary lane on each card (capability-ordered, plugin surfaces dropped):
 | claude | 2026-10-21 | native | native | native | native | native | native | native | native | native | native | native | not-offered |
 | codex | 2026-10-24 | native | native | native | native | native | native | native | native | native | native | native | not-offered |
 | commandcode | 2026-10-21 | native | native | native | native | native | native | native | native | native | native | not-offered | not-offered |
-| copilot | 2026-10-25 | native | native | native | native | native | native | native | not-offered | native | unadapted | native | native |
+| copilot | 2026-10-25 | native | native | native | native | native | native | native | not-offered | native | native | native | native |
 | cursor | 2026-10-21 | native | native | native | native | native | native | native | not-offered | native | native | native | not-offered |
 | devin | 2026-10-21 | native | not-offered | native | native | native | native | native | native | native | native | native | not-offered |
 | dsh | 2026-10-26 | native | native | native | native | native | native | native | not-offered | native | not-offered | not-offered | not-offered |

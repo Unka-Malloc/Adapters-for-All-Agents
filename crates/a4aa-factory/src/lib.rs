@@ -16,7 +16,8 @@ mod native;
 use a4aa::card::{
     AcpAuthKey, AgentCard, AgentSurface, AlternateLane, AttachmentSupport, CliSurface,
     CompletionDecl, DetectSurface, EnvelopeDecl, FeatureSurface, HistoryRoot, InstructionChannel,
-    LiveUsage, ModelCatalog, RpcCallDecl, RpcSurface, RpcTransportDecl, StoreKind, UsageSurface,
+    LiveUsage, ModelCatalog, OsPath, RpcCallDecl, RpcSurface, RpcTransportDecl, RuntimeSource,
+    SourceKind, StoreKind, UsageSurface,
 };
 use a4aa::dialect::{
     CommandSurface, McpSurface, PermissionSurface, PluginSurface, SubagentSurface, Target,
@@ -24,9 +25,24 @@ use a4aa::dialect::{
 use a4aa::model::{BindingReceiptShape, PromptChannel, StreamMode};
 use a4aa::{AdaptationPlan, AgentSpec, ArtifactScope, Dialect, MechanismSet};
 
+/// Native hook evidence and wire adaptation for this card.
+pub fn hook_ops() -> &'static dyn a4aa::hooks::HookOps {
+    &a4aa::hooks::harnesses::FACTORY
+}
+
+/// Bounded reads over a caller-authorized artifact.
+pub fn artifact_ops() -> &'static dyn a4aa::artifact::ArtifactOps {
+    card()
+}
+
+/// Restricted fresh, tool-disabled launch evidence.
+pub fn review_ops() -> &'static dyn a4aa::review::ReviewOps {
+    card()
+}
+
 pub use native::{native, NATIVE};
 
-/// The `factory` dialect: Factory Droid AGENTS.md, skills, commands, droid subagents, settings MCP.
+/// The `factory` dialect: Factory Droid AGENTS.md, skills, commands, droid subagents and MCP.
 pub const DIALECT: Dialect = Dialect {
     id: "factory",
     hooks: a4aa::hooks::harnesses::FACTORY.surface,
@@ -40,10 +56,10 @@ pub const DIALECT: Dialect = Dialect {
     plugins: PluginSurface::None,
     permissions: PermissionSurface::None,
     mcp: McpSurface::JsonMerge {
-        file: ".factory/settings.json",
+        file: ".factory/mcp.json",
         scope: ArtifactScope::UserHome,
-        key: "mcp",
-        adapted: true,
+        key: "mcpServers",
+        adapted: false,
     },
     native_profiles: false,
 };
@@ -76,6 +92,22 @@ pub const fn dialect() -> &'static Dialect {
 /// `FACTORY_API_KEY` or WorkOS `FACTORY_TOKEN` through `{secret:}`
 /// placeholders). All three share Factory-tagged envelopes and
 /// `agent_turn_completed` turn completion.
+/// Factory Droid ACP launch contract: `--model` is intentionally omitted from
+/// `droid exec` argv because ACP model selection must flow through
+/// `session/set_config_option` to refresh per-model reasoning efforts.
+pub const ACP_LAUNCH: a4aa::AcpLaunchProfile = a4aa::AcpLaunchProfile {
+    spawn_args: &["exec", "--output-format", "acp"],
+    settings_after_spawn_args: true,
+    model_arg: None,
+    thinking_effort_env: None,
+    supported_thinking_efforts: &[],
+    allow_all_arg: Some("--skip-permissions-unsafe"),
+    mode_arg: Some("--auto"),
+    mode_env: None,
+    ignored_modes: &["default"],
+    readiness_check: None,
+};
+
 pub const AGENT: AgentCard = AgentCard {
     id: "factory",
     label: "Factory Droid",
@@ -91,6 +123,7 @@ pub const AGENT: AgentCard = AgentCard {
             // `system.init` carries `session_id`, `-s` continues a known
             // session, `result` records carry the reply.
             surface: AgentSurface::Cli(CliSurface {
+                review: a4aa::CliReview::UNSUPPORTED,
                 args: &[
                     "-o",
                     "stream-json",
@@ -320,10 +353,72 @@ pub const AGENT: AgentCard = AgentCard {
     detect: DetectSurface {
         binaries: &["droid"],
         processes: &["droid"],
-        binary_dirs: &[],
-        config: &["{home}/.factory/settings.json"],
+        // The Factory desktop app bundles the current `droid`; a standalone
+        // install (e.g. `~/.local/bin/droid`) can lag releases behind it, so
+        // the packaged location resolves first when the app is installed.
+        binary_dirs: &[
+            OsPath {
+                path: "/Applications/Factory.app/Contents/Resources/bin",
+                oses: &["macos"],
+            },
+            OsPath {
+                path: "{home}/Applications/Factory.app/Contents/Resources/bin",
+                oses: &["macos"],
+            },
+        ],
+        config: &["{home}/.factory/settings.json", "{home}/.factory/mcp.json"],
         detection: &["{home}/.factory"],
-        apps: &[],
+        apps: &[
+            OsPath {
+                path: "/Applications/Factory.app/Contents/MacOS/Factory",
+                oses: &["macos"],
+            },
+            OsPath {
+                path: "{home}/Applications/Factory.app/Contents/MacOS/Factory",
+                oses: &["macos"],
+            },
+        ],
+        sources: &[
+            RuntimeSource {
+                id: "desktop-app",
+                kind: SourceKind::DesktopApp,
+                label: "Desktop App",
+                // The bundled `droid` resolves only inside the app bundle;
+                // a standalone `~/.local/bin/droid` binary is a separate
+                // cli source, never merged into this one.
+                path_binaries: &[],
+                binaries: &["droid"],
+                binary_dirs: &[
+                    OsPath {
+                        path: "/Applications/Factory.app/Contents/Resources/bin",
+                        oses: &["macos"],
+                    },
+                    OsPath {
+                        path: "{home}/Applications/Factory.app/Contents/Resources/bin",
+                        oses: &["macos"],
+                    },
+                ],
+                apps: &[
+                    OsPath {
+                        path: "/Applications/Factory.app/Contents/MacOS/Factory",
+                        oses: &["macos"],
+                    },
+                    OsPath {
+                        path: "{home}/Applications/Factory.app/Contents/MacOS/Factory",
+                        oses: &["macos"],
+                    },
+                ],
+            },
+            RuntimeSource {
+                id: "cli",
+                kind: SourceKind::Cli,
+                label: "Droid CLI",
+                path_binaries: &["droid"],
+                binaries: &["droid"],
+                binary_dirs: &[],
+                apps: &[],
+            },
+        ],
     },
     features: FeatureSurface {
         instructions: InstructionChannel::Compose,
@@ -405,5 +500,25 @@ mod tests {
                 host_env: "FACTORY_API_KEY".to_owned()
             })
         );
+    }
+
+    #[test]
+    fn sources_declare_the_app_bundle_before_the_standalone_cli() {
+        let [desktop, cli] = AGENT.detect.sources else {
+            panic!("factory declares a desktop-app and a cli channel")
+        };
+        assert_eq!(desktop.id, "desktop-app");
+        assert_eq!(desktop.kind, a4aa::SourceKind::DesktopApp);
+        assert!(desktop.path_binaries.is_empty());
+        assert!(desktop
+            .binary_dirs
+            .iter()
+            .all(|dir| dir.path.contains("Factory.app")));
+        // The standalone `~/.local/bin/droid` binary is a distinct cli
+        // source: same name, different install, never merged.
+        assert_eq!(cli.id, "cli");
+        assert_eq!(cli.kind, a4aa::SourceKind::Cli);
+        assert_eq!(cli.label, "Droid CLI");
+        assert_eq!(cli.path_binaries, ["droid"]);
     }
 }

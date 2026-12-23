@@ -11,12 +11,15 @@
 //! [`Dialect::adapt`]: a4aa::Dialect::adapt
 
 mod command_code;
+pub mod models;
 mod native;
+pub mod sdk_protocol;
 
 use a4aa::card::{
     AgentCard, AgentSurface, AlternateLane, AttachmentSupport, CompletionDecl, DetectSurface,
     FeatureSurface, HistoryRoot, InstructionChannel, LiveUsage, ModelCatalog, OsPath, RpcCallDecl,
-    RpcSurface, RpcTransportDecl, StoreKind, TranscriptUsage, UsageSurface, UsageTemporality,
+    RpcSurface, RpcTransportDecl, RuntimeSource, SourceKind, StoreKind, TranscriptUsage,
+    UsageSurface, UsageTemporality,
 };
 use a4aa::dialect::{
     CommandSurface, McpSurface, PermissionSurface, PluginSurface, SubagentSurface,
@@ -30,6 +33,21 @@ pub use command_code::{
     COMMAND_CODE_API_KEY_ENV, COMMAND_CODE_BASE_URL, COMMAND_CODE_PROVIDER, DSH_CREDENTIALS,
     DSH_PROFILE_PATCH, PI_AI_PATCH_ID, PI_AI_PLUGIN,
 };
+
+/// Native hook evidence and wire adaptation for this card.
+pub fn hook_ops() -> &'static dyn a4aa::hooks::HookOps {
+    &a4aa::hooks::harnesses::DSH
+}
+
+/// Bounded reads over a caller-authorized artifact.
+pub fn artifact_ops() -> &'static dyn a4aa::artifact::ArtifactOps {
+    card()
+}
+
+/// Restricted fresh, tool-disabled launch evidence.
+pub fn review_ops() -> &'static dyn a4aa::review::ReviewOps {
+    card()
+}
 
 pub use native::{native, NATIVE};
 
@@ -94,7 +112,7 @@ static SDK_RPC: RpcSurface = RpcSurface {
         params: "{}",
     }),
     text_event_method: Some("session.event"),
-    text_path: Some("event.data.message.content"),
+    text_path: Some("event[type=assistant/message].data.message.content"),
     completion: Some(CompletionDecl {
         method: "session.status",
         turn_id_path: None,
@@ -202,6 +220,51 @@ pub const AGENT: AgentCard = AgentCard {
             OsPath {
                 path: "{home}/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness",
                 oses: &["macos"],
+            },
+        ],
+        sources: &[
+            RuntimeSource {
+                id: "desktop-app",
+                kind: SourceKind::DesktopApp,
+                label: "Desktop App",
+                // The bundled launcher script (an Electron-as-Node shim)
+                // resolves only inside the app bundle; a PATH `dsh` shim
+                // delegating to the npm global install is the separate cli
+                // channel below, never merged into this one.
+                path_binaries: &[],
+                binaries: &["dsh"],
+                binary_dirs: &[
+                    OsPath {
+                        path: "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin",
+                        oses: &["macos"],
+                    },
+                    OsPath {
+                        path: "{home}/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin",
+                        oses: &["macos"],
+                    },
+                ],
+                apps: &[
+                    OsPath {
+                        path: "/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness",
+                        oses: &["macos"],
+                    },
+                    OsPath {
+                        path: "{home}/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness",
+                        oses: &["macos"],
+                    },
+                ],
+            },
+            RuntimeSource {
+                id: "cli",
+                kind: SourceKind::Cli,
+                label: "DSH CLI",
+                // The npm `@deepseek-ai/dsh` install: its PATH shim execs
+                // the global node_modules entry, outside every declared
+                // bundle, so it stays a standalone source.
+                path_binaries: &["dsh"],
+                binaries: &["dsh"],
+                binary_dirs: &[],
+                apps: &[],
             },
         ],
     },
@@ -370,5 +433,25 @@ mod card_tests {
         assert_eq!(usage.cached, &["cacheReadTokens"]);
         assert_eq!(usage.output, &["outputTokens"]);
         assert_eq!(usage.total, &["totalTokens"]);
+    }
+
+    #[test]
+    fn sources_declare_the_app_bundle_before_the_npm_cli() {
+        let [desktop, cli] = AGENT.detect.sources else {
+            panic!("dsh declares a desktop-app and a cli channel")
+        };
+        assert_eq!(desktop.id, "desktop-app");
+        assert_eq!(desktop.kind, a4aa::SourceKind::DesktopApp);
+        assert!(desktop.path_binaries.is_empty());
+        assert!(desktop
+            .binary_dirs
+            .iter()
+            .all(|dir| dir.path.contains("DeepSeek Harness.app")));
+        // The npm global install stays its own channel: its PATH shim
+        // execs the node_modules entry, outside every declared bundle.
+        assert_eq!(cli.id, "cli");
+        assert_eq!(cli.kind, a4aa::SourceKind::Cli);
+        assert_eq!(cli.path_binaries, ["dsh"]);
+        assert!(cli.binary_dirs.is_empty());
     }
 }

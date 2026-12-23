@@ -64,14 +64,16 @@ mod sync_bridge;
 mod template;
 pub mod transport;
 
-pub use acop as context;
+pub mod artifact;
+pub mod hooks;
+pub mod permission;
+pub mod review;
 pub use adapter::{Adapter, AgentSession, BeforeTurn, LaneSession, PermissionHandler, TurnRequest};
-pub use ahe::install as hooks;
 pub use card::{
-    AgentCard, AgentSurface, AlternateLane, AttachmentSupport, CliSurface, CompletionDecl,
-    DetectSurface, FeatureSurface, HistoryRoot, InstructionChannel, LiveUsage, ModelCatalog,
-    OsPath, RpcCallDecl, RpcMcpDecl, RpcSurface, StoreKind, TranscriptUsage, UsageSurface,
-    UsageTemporality,
+    AcpLaunchProfile, AgentCard, AgentSurface, AlternateLane, AttachmentSupport, CliReview,
+    CliSurface, CompletionDecl, DetectSurface, FeatureSurface, HistoryRoot, InstructionChannel,
+    LiveUsage, ModelCatalog, OsPath, RpcCallDecl, RpcMcpDecl, RpcSurface, RuntimeSource,
+    SourceKind, StoreKind, TranscriptUsage, UsageSurface, UsageTemporality,
 };
 pub use catalog::{probe_model_catalog, probe_model_catalog_blocking, ModelProbe};
 pub use cli_turn::{run_cli_turn, run_cli_turn_async, CliTurn, CliTurnOutcome};
@@ -100,8 +102,10 @@ pub use native::{
     McpRegistration, NativeCapability, NativeStatus,
 };
 pub use observe::{Direction, Observer, SharedObserver};
+pub use permission::{PermissionOperator, PermissionOps, PermissionRequest};
 pub use proto::acp::{PermissionDecision, PermissionPrompt, SessionDelegate};
 pub use proto::rpc::RpcSessionDelegate;
+pub use review::{ReviewCapability, ReviewOps};
 pub use rpc::{CallFailure, JsonRpcPeer, RpcDelegate, RpcErrorObject};
 pub use runtime::{
     reduce_execution_admission, reduce_readiness, AdapterFailure, CallerRegistrationPlan,

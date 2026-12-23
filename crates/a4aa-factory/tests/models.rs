@@ -1,6 +1,7 @@
 use a4aa_factory::models::{
     collect_cached_provider_models, collect_home_model_catalog, collect_settings_models,
-    parse_factory_model_ref,
+    list_models_request_line, parse_exec_help_models, parse_factory_model_ref,
+    parse_list_models_response_line,
 };
 use std::fs;
 
@@ -10,6 +11,17 @@ fn model_references_split_only_the_first_slash() {
         (" custom:test/nested/m ", Some("test"), "nested/m"),
         ("test/m", Some("test"), "m"),
         ("bare", None, "bare"),
+        // A `custom:<id>` selector without a provider slash stays verbatim:
+        // `droid exec -m` and the ACP lane require the exact string.
+        (
+            "custom:opencode-go-deepseek-v4-1-flash-fast",
+            None,
+            "custom:opencode-go-deepseek-v4-1-flash-fast",
+        ),
+        ("custom:chatgpt/gpt-6-astra", Some("chatgpt"), "gpt-6-astra"),
+        // A `custom:` id containing an uppercase `T` must not trip the
+        // timestamp heuristic through the prefix's colon.
+        ("custom:GPT-Turbo", None, "custom:GPT-Turbo"),
     ] {
         assert_eq!(
             parse_factory_model_ref(input),
@@ -19,6 +31,10 @@ fn model_references_split_only_the_first_slash() {
     for bad in [
         "  ",
         "current-model",
+        "Current-Model",
+        "inherit",
+        "Inherit",
+        "default",
         "custom:",
         "/empty",
         "test/",
@@ -163,4 +179,101 @@ fn scan_never_follows_linked_roots_directories_settings_or_cache_documents() {
     symlink(outside.path().join("cache.json"), cache.join("linked.json")).unwrap();
     symlink(&cache, cache.join("cycle")).unwrap();
     assert_eq!(collect_home_model_catalog(home.path()), Default::default());
+}
+
+#[test]
+fn list_models_response_preserves_connected_and_builtin_rows_side_by_side() {
+    // Shapes verified live against `droid exec --input-format
+    // stream-jsonrpc` (Factory 1.36.1): a connected ChatGPT route and its
+    // built-in twin share a modelId family but never an `id`.
+    let line = concat!(
+        r#"{"jsonrpc":"2.0","type":"response","factoryProtocolVersion":"1.475.0","id":"7","result":{"models":["#,
+        r#"{"id":"gpt-6.2-sol","modelId":"gpt-6.2-sol","modelProvider":"openai","displayName":"GPT-6.2 Sol","supportedReasoningEfforts":["low","medium","high","xhigh","max"],"isCustom":false,"disabled":false},"#,
+        r#"{"id":"custom:chatgpt/gpt-6.2-sol","modelId":null,"modelProvider":"openai","displayName":"GPT-6.2 Sol · ChatGPT","supportedReasoningEfforts":["low","medium","high","xhigh","max"],"isCustom":true,"disabled":false},"#,
+        r#"{"id":"gemini-4-carbon","modelId":"gemini-4-carbon","modelProvider":"google","displayName":"Gemini 4 Carbon","supportedReasoningEfforts":["low","medium","high"],"isCustom":false,"disabled":false},"#,
+        r#"{"id":"auto","modelProvider":"factory","displayName":"Auto Model","supportedReasoningEfforts":["none"],"isCustom":false,"disabled":false}"#,
+        r#"]}}"#
+    );
+    let rows = parse_list_models_response_line(line, "7").expect("a response for id 7");
+    assert_eq!(rows.len(), 4);
+    let builtin = rows.iter().find(|r| r.id == "gpt-6.2-sol").unwrap();
+    let connected = rows
+        .iter()
+        .find(|r| r.id == "custom:chatgpt/gpt-6.2-sol")
+        .unwrap();
+    assert_eq!(builtin.display_name.as_deref(), Some("GPT-6.2 Sol"));
+    assert_eq!(
+        connected.display_name.as_deref(),
+        Some("GPT-6.2 Sol · ChatGPT")
+    );
+    assert_eq!(connected.provider_id.as_deref(), Some("openai"));
+    for (row, efforts) in [
+        ("gpt-6.2-sol", vec!["low", "medium", "high", "xhigh", "max"]),
+        (
+            "custom:chatgpt/gpt-6.2-sol",
+            vec!["low", "medium", "high", "xhigh", "max"],
+        ),
+        ("gemini-4-carbon", vec!["low", "medium", "high"]),
+    ] {
+        assert_eq!(
+            rows.iter().find(|r| r.id == row).unwrap().reasoning_efforts,
+            efforts
+        );
+    }
+    assert!(rows
+        .iter()
+        .find(|r| r.id == "auto")
+        .unwrap()
+        .reasoning_efforts
+        .is_empty());
+    assert!(list_models_request_line("7").contains(r#""id":"7""#));
+}
+
+#[test]
+fn exec_help_catalog_matches_details_by_display_name() {
+    let help = "\
+Available Models:
+  gemini-4-carbon                               Gemini 4 Carbon
+  gpt-6.2-sol                                   GPT-6.2 Sol (default)
+  deepseek-v4-pro                               DeepSeek V4 Pro [Deprecated]
+
+Custom Models:
+  custom:opencode-go-deepseek-v4-1-flash-fast   OpenCode Go · DeepSeek V4.1 Flash Fast
+
+Model details:
+  - Gemini 4 Carbon: supports reasoning: Yes; supported: [low, medium, high]; default: medium
+  - GPT-6.2 Sol: supports reasoning: Yes; supported: [low, medium, high, xhigh, max]; default: medium
+  - DeepSeek V4 Pro [Deprecated]: supports reasoning: Yes; supported: [off, low, high, max]; default: high
+  - OpenCode Go · DeepSeek V4.1 Flash Fast: supports reasoning: Yes; supported: [off, low, high, max]; default: max
+";
+    let catalog = parse_exec_help_models(help);
+    assert_eq!(catalog.default_model.as_deref(), Some("gpt-6.2-sol"));
+    assert_eq!(
+        catalog
+            .models
+            .iter()
+            .find(|r| r.id == "gpt-6.2-sol")
+            .unwrap()
+            .reasoning_efforts,
+        ["low", "medium", "high", "xhigh", "max"]
+    );
+    assert_eq!(
+        catalog
+            .models
+            .iter()
+            .find(|r| r.id == "gemini-4-carbon")
+            .unwrap()
+            .reasoning_efforts,
+        ["low", "medium", "high"]
+    );
+    assert_eq!(
+        catalog
+            .models
+            .iter()
+            .find(|r| r.id == "custom:opencode-go-deepseek-v4-1-flash-fast")
+            .unwrap()
+            .display_name
+            .as_deref(),
+        Some("OpenCode Go · DeepSeek V4.1 Flash Fast")
+    );
 }

@@ -86,7 +86,10 @@ fn run(args: Vec<String>) -> i32 {
         eprintln!("a4aa-dsh: at least one --model is required");
         return 2;
     }
-    let home = match home.or_else(default_home) {
+    let home = match home
+        .or_else(a4aa::route::dsh_home)
+        .filter(|path| !path.as_os_str().is_empty())
+    {
         Some(home) => home,
         None => {
             eprintln!("a4aa-dsh: set DSH_HOME or HOME, or pass --home");
@@ -117,11 +120,4 @@ fn run(args: Vec<String>) -> i32 {
             1
         }
     }
-}
-
-fn default_home() -> Option<PathBuf> {
-    if let Some(home) = std::env::var_os("DSH_HOME") {
-        return Some(PathBuf::from(home));
-    }
-    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".dsh"))
 }

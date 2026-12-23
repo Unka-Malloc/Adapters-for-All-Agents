@@ -25,16 +25,76 @@
 //!
 //! [`Dialect::adapt`]: a4aa::Dialect::adapt
 
+mod contract;
 mod native;
+
+use a4aa::proto::openagent_serve::{ServeErrorCodes, ServeFlavor, ServePolicy};
+
+/// Reserved ports that Kilo Code `serve` avoids so peer local daemons never collide.
+pub const RESERVED_PORTS: &[u16] = &[
+    3000, 4096, 5173, 7228, 8080, 8443, 17328, 17329, 18765, 18789, 19001, 24173, 24174, 24175,
+    24176, 24177, 24178, 24179, 24180, 24181, 24182, 24183, 24184, 24185, 24186, 24187, 24188,
+    24189, 58627,
+];
+
+/// Operator environment overrides for the Kilo Code executable path.
+pub const EXECUTABLE_ENVIRONMENT: &[&str] = &["KILO_BIN", "KILO_PATH", "KILOCODE_PATH"];
+
+/// Kilo Code loopback HTTP + SSE `serve` endpoint policy.
+pub const SERVE_SPEC: ServePolicy = ServePolicy {
+    identity: "kilo_code_serve",
+    flavor: ServeFlavor::KiloCode,
+    default_port: 4097,
+    port_range_span: 19,
+    default_host: "127.0.0.1",
+    health_path: "/global/health",
+    session_probe_path: "/session",
+    config_path: "/config",
+    provider_path: "/provider",
+    state_dir: "kilo-code-serve",
+    state_schema_version: contract::SERVE_STATE,
+    default_health_timeout_ms: 45_000,
+    reserved_ports: RESERVED_PORTS,
+    executable_environment: EXECUTABLE_ENVIRONMENT,
+    default_executable: "kilo",
+    errors: ServeErrorCodes {
+        executable_missing: "kilo_executable_missing",
+        port_exhausted: "kilo_code_serve_port_exhausted",
+        start_failed: "kilo_code_serve_start_failed",
+        health_failed: "kilo_code_serve_health_failed",
+        attach_probe_failed: "kilo_code_serve_attach_probe_failed",
+        not_found: "kilo_code_serve_not_found",
+        request_failed: "kilo_code_serve_request_failed",
+        invalid_json: "kilo_code_serve_invalid_json",
+        invalid_state: "kilo_code_serve_state_invalid",
+        stop_failed: "kilo_code_serve_stop_failed",
+    },
+};
 
 use a4aa::card::{
     AgentCard, AgentSurface, AttachmentSupport, DetectSurface, FeatureSurface, HistoryRoot,
-    InstructionChannel, LiveUsage, ModelCatalog, StoreKind, UsageSurface,
+    InstructionChannel, LiveUsage, ModelCatalog, OsPath, RuntimeSource, SourceKind, StoreKind,
+    UsageSurface,
 };
 use a4aa::dialect::{
     CommandSurface, McpSurface, PermissionSurface, PluginSurface, SubagentSurface, Target,
 };
 use a4aa::{AdaptationPlan, AgentSpec, ArtifactScope, Dialect, MechanismSet};
+
+/// Native hook evidence and wire adaptation for this card.
+pub fn hook_ops() -> &'static dyn a4aa::hooks::HookOps {
+    &a4aa::hooks::harnesses::KILO_CODE
+}
+
+/// Bounded reads over a caller-authorized artifact.
+pub fn artifact_ops() -> &'static dyn a4aa::artifact::ArtifactOps {
+    card()
+}
+
+/// Restricted fresh, tool-disabled launch evidence.
+pub fn review_ops() -> &'static dyn a4aa::review::ReviewOps {
+    card()
+}
 
 pub use native::{native, NATIVE};
 
@@ -105,6 +165,44 @@ pub const AGENT: AgentCard = AgentCard {
         config: &["{home}/.config/kilo/kilo.json"],
         detection: &["{home}/.config/kilo", "{home}/.local/share/kilo"],
         apps: &[],
+        sources: &[
+            // The marketplace install is the official channel: every
+            // versioned extension directory matching the one-segment glob
+            // is a candidate of this one channel, and the host ranks them
+            // (its own newest-version policy) — discovery enumerates, it
+            // does not pick a winner.
+            RuntimeSource {
+                id: "extension",
+                kind: SourceKind::Extension,
+                label: "VS Code Extension",
+                path_binaries: &[],
+                binaries: &["kilo"],
+                binary_dirs: &[
+                    OsPath {
+                        path: "{home}/.vscode/extensions/kilocode.kilo-code-*/bin",
+                        oses: &[],
+                    },
+                    OsPath {
+                        path: "{home}/.vscode-insiders/extensions/kilocode.kilo-code-*/bin",
+                        oses: &[],
+                    },
+                    OsPath {
+                        path: "{home}/.vscodium/extensions/kilocode.kilo-code-*/bin",
+                        oses: &[],
+                    },
+                ],
+                apps: &[],
+            },
+            RuntimeSource {
+                id: "cli",
+                kind: SourceKind::Cli,
+                label: "Kilo CLI",
+                path_binaries: &["kilo", "kilocode"],
+                binaries: &["kilo"],
+                binary_dirs: &[],
+                apps: &[],
+            },
+        ],
     },
     features: FeatureSurface {
         instructions: InstructionChannel::Compose,
@@ -213,5 +311,28 @@ mod tests {
                 .map(|entry| entry.support),
             Some(a4aa::Support::Native)
         );
+    }
+
+    #[test]
+    fn sources_declare_the_extension_before_the_cli() {
+        let [extension, cli] = AGENT.detect.sources else {
+            panic!("kilocode declares an extension and a cli channel")
+        };
+        assert_eq!(extension.id, "extension");
+        assert_eq!(extension.kind, a4aa::SourceKind::Extension);
+        assert!(extension.path_binaries.is_empty());
+        // The versioned install directories ride a one-segment glob with a
+        // literal `bin` tail: the card declares the marketplace roots,
+        // discovery enumerates every matching child's bundled binary, the
+        // host ranks.
+        assert_eq!(extension.binary_dirs.len(), 3);
+        assert!(extension
+            .binary_dirs
+            .iter()
+            .all(|dir| { dir.path.ends_with("/kilocode.kilo-code-*/bin") }));
+        assert_eq!(cli.id, "cli");
+        assert_eq!(cli.kind, a4aa::SourceKind::Cli);
+        assert_eq!(cli.path_binaries, ["kilo", "kilocode"]);
+        assert!(cli.binary_dirs.is_empty());
     }
 }

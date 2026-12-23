@@ -28,6 +28,29 @@ fn support(plan: &AdaptationPlan, item: &str) -> Option<Support> {
 }
 
 #[test]
+fn factory_mcp_uses_its_own_native_document() {
+    let mut set = MechanismSet::default();
+    set.mcp_servers
+        .insert("fs".into(), serde_json::json!({"command": "fs-mcp"}));
+    let plan = a4aa_factory::adapt(&set);
+    assert_eq!(plan.artifacts.len(), 1);
+    let artifact = &plan.artifacts[0];
+    assert_eq!(artifact.scope, ArtifactScope::UserHome);
+    assert_eq!(artifact.path, std::path::Path::new(".factory/mcp.json"));
+    assert_eq!(artifact.mode, WriteMode::JsonMerge { at: String::new() });
+    let fragment: serde_json::Value = serde_json::from_str(&artifact.content).unwrap();
+    assert_eq!(
+        fragment,
+        serde_json::json!({"mcpServers":{"fs":{"command":"fs-mcp"}}})
+    );
+    assert_eq!(support(&plan, "mcp-servers"), Some(Support::Native));
+    assert_eq!(
+        a4aa_factory::NATIVE.config.settings,
+        "{home}/.factory/settings.json"
+    );
+}
+
+#[test]
 fn kilo_nonempty_mechanisms_use_kilo_paths_and_merge_contracts() {
     let set: MechanismSet = serde_json::from_value(serde_json::json!({
         "hooks": [
@@ -367,6 +390,7 @@ fn cursor_flat_hooks_and_permissions() {
     let doc: serde_json::Value = serde_json::from_str(&artifact.content).unwrap();
     assert_eq!(doc["version"], 1);
     assert_eq!(doc["hooks"]["beforeSubmitPrompt"][0]["command"], "route.sh");
+    assert_eq!(doc["hooks"]["preToolUse"][0]["command"], "guard.sh");
 
     let config = plan
         .artifacts
@@ -379,10 +403,7 @@ fn cursor_flat_hooks_and_permissions() {
         support(&plan, "hooks.user-prompt-submit"),
         Some(Support::Adapted)
     );
-    assert_eq!(
-        support(&plan, "hooks.pre-tool-use"),
-        Some(Support::Unsupported)
-    );
+    assert_eq!(support(&plan, "hooks.pre-tool-use"), Some(Support::Adapted));
     assert_eq!(support(&plan, "permissions"), Some(Support::Native));
     assert_eq!(
         support(&plan, "permissions.mode"),
@@ -585,7 +606,7 @@ fn adaptation_plan_serializes_for_foreign_hosts() {
     assert_eq!(value["report"][0]["support"], "native");
 }
 
-// The generated-observer renderer is AHE-owned (`ahe::install`), but the
+// The generated-observer renderer is owned by `a4aa::hooks`, but the
 // security half of the hook contract is the dialect-facing meaning these
 // tests assert: veto-capable intents are never emitted, and a failing
 // observer fails open instead of impersonating Enforce.
@@ -633,7 +654,7 @@ fn generated_observers_report_failures_to_the_host_log_without_vetoing() {
         let set = MechanismSet {
             hooks: vec![HookDecl {
                 intent: HookIntent::Notify,
-                ..hook(HookEvent::SessionStart, "exit-7.sh")
+                ..hook(HookEvent::SessionStart, "exit 7")
             }],
             ..Default::default()
         };
@@ -648,30 +669,36 @@ fn generated_observers_report_failures_to_the_host_log_without_vetoing() {
         let artifact = plan
             .artifacts
             .iter()
-            .find(|a| a.content.contains("exit-7.sh"))
+            .find(|a| a.content.contains("exit 7"))
             .expect("observer artifact");
-        let line = artifact
-            .content
-            .lines()
-            .find(|line| line.contains("exit-7.sh"))
-            .unwrap();
-        // A failing hook command is reported with the event, the command
-        // and the failure reason on the host's diagnostic channel — the
-        // observer never rethrows, never impersonates Enforce.
-        assert!(line.contains("catch (error)"), "{line}");
-        assert!(
-            line.contains("console.error('[a4aa] observer hook failed'"),
-            "{line}"
+        let module = serde_json::to_string(&artifact.content).unwrap();
+        let invoke = if dialect.id == "pi" {
+            "let cb; mod.default({on(name, handler) { if(name==='session_start') cb=handler }}); await cb({})"
+        } else {
+            "await (await mod.a4aaHooks()).event({event:{type:'session.created'}})"
+        };
+        let code=format!(
+            "const mod=await import('data:text/javascript;base64,'+Buffer.from({module}).toString('base64'));console.error=(message,detail)=>console.log(JSON.stringify({{message,...detail}})); {invoke};"
         );
-        assert!(line.contains(&format!("event: '{native_event}'")), "{line}");
-        assert!(line.contains(r#"command: "exit-7.sh""#), "{line}");
-        assert!(line.contains("reason: String(error)"), "{line}");
-        assert!(!artifact.content.contains("catch (_) {}"), "{}", dialect.id);
+        let output = std::process::Command::new("node")
+            .args(["--input-type=module", "-e", &code])
+            .output()
+            .expect("Node runs the generated observer");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let diagnostic: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(diagnostic["message"], "[a4aa] observer hook failed");
+        assert_eq!(diagnostic["event"], native_event);
+        assert_eq!(diagnostic["command"], "exit 7");
+        assert_eq!(diagnostic["reason"], "exit 7");
     }
 }
 
 #[test]
-fn ahe_install_plan_projects_into_the_mixed_adaptation_plan() {
+fn native_hook_plan_projects_into_the_mixed_adaptation_plan() {
     let set = MechanismSet {
         hooks: vec![
             hook(HookEvent::SessionStart, "start.sh"),

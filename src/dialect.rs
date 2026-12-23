@@ -16,7 +16,7 @@ use crate::mechanisms::{
     AdaptationPlan, ArtifactScope, CommandDecl, MechanismSet, SubagentDecl, Support, WriteMode,
 };
 
-pub use ahe::install::{ExtensionKind, HookSurface};
+pub use crate::hooks::{ExtensionKind, HookSurface};
 
 // ----------------------------- descriptor ---------------------------------
 
@@ -132,7 +132,7 @@ impl Dialect {
     pub const fn generic() -> Dialect {
         Dialect {
             id: "generic",
-            hooks: ahe::install::harnesses::GENERIC.surface,
+            hooks: crate::hooks::harnesses::GENERIC.surface,
             rules: Some(Target {
                 scope: ArtifactScope::Project,
                 path: "AGENTS.md",
@@ -154,11 +154,11 @@ impl Dialect {
             dialect: self.id.to_owned(),
             ..Default::default()
         };
-        let installation = ahe::install::adapt(&self.hooks, &set.hooks);
+        let installation = crate::hooks::adapt(&self.hooks, &set.hooks);
         for artifact in installation.artifacts {
             let mode = match artifact.mode {
-                ahe::install::WriteMode::Create => WriteMode::Create,
-                ahe::install::WriteMode::JsonMerge { at } => WriteMode::JsonMerge { at },
+                crate::hooks::WriteMode::Create => WriteMode::Create,
+                crate::hooks::WriteMode::JsonMerge { at } => WriteMode::JsonMerge { at },
             };
             plan.push(
                 ArtifactScope::UserHome,
@@ -169,9 +169,9 @@ impl Dialect {
         }
         for entry in installation.report {
             let support = match entry.support {
-                ahe::install::Support::Native => Support::Native,
-                ahe::install::Support::Adapted => Support::Adapted,
-                ahe::install::Support::Unsupported => Support::Unsupported,
+                crate::hooks::Support::Native => Support::Native,
+                crate::hooks::Support::Adapted => Support::Adapted,
+                crate::hooks::Support::Unsupported => Support::Unsupported,
             };
             plan.report(entry.item, support, entry.note.as_deref());
         }
@@ -521,7 +521,7 @@ fn emit_mcp(dialect: &Dialect, set: &MechanismSet, plan: &mut AdaptationPlan) {
             key,
             adapted,
         } => {
-            let fragment = serde_json::json!({ key: set.mcp_servers });
+            let fragment = serde_json::json!({ (key): set.mcp_servers });
             plan.push(
                 scope,
                 file,

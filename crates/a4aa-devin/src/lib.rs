@@ -17,13 +17,28 @@ mod native;
 use a4aa::card::{
     AcpAuthKey, AgentCard, AgentSurface, AlternateLane, AttachmentSupport, CliSurface,
     DetectSurface, FeatureSurface, HistoryRoot, InstructionChannel, LiveUsage, ModelCatalog,
-    OsPath, StoreKind, UsageSurface,
+    OsPath, RuntimeSource, SourceKind, StoreKind, UsageSurface,
 };
 use a4aa::dialect::{
     CommandSurface, McpSurface, PermissionSurface, PluginSurface, SubagentSurface, Target,
 };
 use a4aa::model::{BindingReceiptShape, PromptChannel, StreamMode};
 use a4aa::{AdaptationPlan, AgentSpec, ArtifactScope, Dialect, MechanismSet};
+
+/// Native hook evidence and wire adaptation for this card.
+pub fn hook_ops() -> &'static dyn a4aa::hooks::HookOps {
+    &a4aa::hooks::harnesses::DEVIN
+}
+
+/// Bounded reads over a caller-authorized artifact.
+pub fn artifact_ops() -> &'static dyn a4aa::artifact::ArtifactOps {
+    card()
+}
+
+/// Restricted fresh, tool-disabled launch evidence.
+pub fn review_ops() -> &'static dyn a4aa::review::ReviewOps {
+    card()
+}
 
 pub use native::{native, NATIVE};
 
@@ -83,6 +98,22 @@ pub const fn dialect() -> &'static Dialect {
 /// protocol Devin's own REPL and `-p` mode drive internally, so it is the
 /// canonical lane; hosts needing the `devin -p` batch surface build a Cli
 /// spec themselves.
+/// Devin ACP launch contract: `--process-model in-process` avoids leaking
+/// launch settings across a shared background daemon, `--model` is an option
+/// of `acp`, and `DEVIN_PERMISSION_MODE` governs ACP permission posture.
+pub const ACP_LAUNCH: a4aa::AcpLaunchProfile = a4aa::AcpLaunchProfile {
+    spawn_args: &["acp", "--process-model", "in-process"],
+    settings_after_spawn_args: true,
+    model_arg: Some("--model"),
+    thinking_effort_env: None,
+    supported_thinking_efforts: &[],
+    allow_all_arg: None,
+    mode_arg: None,
+    mode_env: Some("DEVIN_PERMISSION_MODE"),
+    ignored_modes: &[],
+    readiness_check: None,
+};
+
 pub const AGENT: AgentCard = AgentCard {
     id: "devin",
     label: "Devin CLI",
@@ -103,6 +134,7 @@ pub const AGENT: AgentCard = AgentCard {
         // host's own state; `--respect-workspace-trust false` is required
         // because print cannot answer the interactive trust prompt.
         surface: AgentSurface::Cli(CliSurface {
+            review: a4aa::CliReview::UNSUPPORTED,
             args: &[
                 "--print",
                 "{prompt}",
@@ -166,6 +198,39 @@ pub const AGENT: AgentCard = AgentCard {
             OsPath {
                 path: "{home}/Applications/Devin.app/Contents/MacOS/Devin",
                 oses: &["macos"],
+            },
+        ],
+        sources: &[
+            // The only install channel: the desktop bundle's CLI runtime.
+            // A PATH `devin` entry (a symlink into the bundled bin
+            // directory on typical installs) delegates into this one
+            // bundle, so the agent enumerates a single source.
+            RuntimeSource {
+                id: "desktop-app",
+                kind: SourceKind::DesktopApp,
+                label: "Desktop App",
+                path_binaries: &[],
+                binaries: &["devin"],
+                binary_dirs: &[
+                    OsPath {
+                        path: "/Applications/Devin.app/Contents/Resources/app/extensions/windsurf/devin/bin",
+                        oses: &["macos"],
+                    },
+                    OsPath {
+                        path: "{home}/Applications/Devin.app/Contents/Resources/app/extensions/windsurf/devin/bin",
+                        oses: &["macos"],
+                    },
+                ],
+                apps: &[
+                    OsPath {
+                        path: "/Applications/Devin.app/Contents/MacOS/Devin",
+                        oses: &["macos"],
+                    },
+                    OsPath {
+                        path: "{home}/Applications/Devin.app/Contents/MacOS/Devin",
+                        oses: &["macos"],
+                    },
+                ],
             },
         ],
     },
@@ -392,5 +457,22 @@ mod card_tests {
                 host_env: "DEVIN_API_KEY".to_owned()
             })
         );
+    }
+
+    #[test]
+    fn the_desktop_bundle_is_the_only_runtime_source() {
+        let [desktop] = AGENT.detect.sources else {
+            panic!("devin declares exactly the desktop-app channel")
+        };
+        assert_eq!(desktop.id, "desktop-app");
+        assert_eq!(desktop.kind, a4aa::SourceKind::DesktopApp);
+        // No standalone cli channel: a PATH `devin` entry on typical
+        // installs is a symlink into the bundled bin directory, so the
+        // agent enumerates one source, not two.
+        assert!(desktop.path_binaries.is_empty());
+        assert!(desktop
+            .binary_dirs
+            .iter()
+            .all(|dir| dir.path.contains("Devin.app")));
     }
 }

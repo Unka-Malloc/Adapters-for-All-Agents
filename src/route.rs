@@ -14,9 +14,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-/// What the installed declarations say one provider route is. Resolution
-/// merges every source that names the provider; the caller decides what
-/// is admissible.
+/// What one profile and the installed provider declarations say about a route.
 ///
 /// `Debug` is written by hand so the credential prints as its variant
 /// only; no formatting surface of this type carries the secret.
@@ -74,11 +72,32 @@ impl fmt::Debug for ResolvedRoute {
     }
 }
 
-fn home() -> PathBuf {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
+fn home() -> Option<PathBuf> {
+    ["HOME", "USERPROFILE"]
+        .into_iter()
+        .filter_map(std::env::var_os)
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
+        .find(|path| path.is_absolute())
+}
+
+/// The active DSH data root. A relative override must not select a
+/// credentials file in the launch directory.
+pub fn dsh_home() -> Option<PathBuf> {
+    match std::env::var_os("DSH_HOME").filter(|value| !value.is_empty()) {
+        Some(value) => {
+            let path = PathBuf::from(value);
+            path.is_absolute().then_some(path)
+        }
+        None => Some(home()?.join(".dsh")),
+    }
+}
+
+fn dsh_home_in(account: &Path) -> Option<PathBuf> {
+    if home().as_deref() == Some(account) {
+        dsh_home()
+    } else {
+        account.is_absolute().then(|| account.join(".dsh"))
+    }
 }
 
 fn dsh_plugins(home: &Path) -> PathBuf {
@@ -91,10 +110,15 @@ fn dsh_plugins(home: &Path) -> PathBuf {
 /// `baseURL`, and a `models:` list of `- id:` entries inside each block.
 /// With a bound `lane`, every other profile contributes nothing — its
 /// endpoint and credential env never mix into the bound route.
-fn patch_routes(home: &Path, lane_filter: Option<&str>, route: &mut ResolvedRoute) {
-    let profiles_dir = home.join(".dsh/profiles");
+fn patch_route(root: &Path, lane_filter: Option<&str>, provider: &str) -> Option<ResolvedRoute> {
+    let empty = || ResolvedRoute {
+        provider: provider.to_string(),
+        ..Default::default()
+    };
+    let mut selected = empty();
+    let profiles_dir = root.join("profiles");
     let Ok(entries) = std::fs::read_dir(&profiles_dir) else {
-        return;
+        return Some(selected);
     };
     for dir in entries.flatten() {
         let lane = dir.file_name().to_string_lossy().to_string();
@@ -104,6 +128,7 @@ fn patch_routes(home: &Path, lane_filter: Option<&str>, route: &mut ResolvedRout
         let Ok(text) = std::fs::read_to_string(dir.path().join("cordis.patch.yml")) else {
             continue;
         };
+        let mut route = empty();
         let mut in_providers = false;
         let mut in_route = false;
         let mut in_models = false;
@@ -123,7 +148,7 @@ fn patch_routes(home: &Path, lane_filter: Option<&str>, route: &mut ResolvedRout
                 if let Some(rest) = line.strip_prefix("      ") {
                     if let Some(id) = rest.strip_suffix(':') {
                         if !id.contains(' ') {
-                            in_route = id == route.provider;
+                            in_route = id == provider;
                             if in_route {
                                 route.lanes.insert(lane.clone());
                             }
@@ -149,7 +174,15 @@ fn patch_routes(home: &Path, lane_filter: Option<&str>, route: &mut ResolvedRout
                 }
             }
         }
+        if !route.lanes.is_empty() {
+            // A probe cannot choose a credential or endpoint between profiles.
+            if !selected.lanes.is_empty() {
+                return None;
+            }
+            selected = route;
+        }
     }
+    Some(selected)
 }
 
 /// The routes dsh's own llm plugins register (`dsh-llm-*` packages in the
@@ -218,15 +251,15 @@ fn imported_llm_packages(text: &str) -> impl Iterator<Item = &str> {
 /// the sibling `dsh-*-account-platform` service, which stores its session
 /// grant as record `<platform>/default` in the credentials file. Resolve
 /// the same token the launch would use.
-fn account_token(home: &Path, vendor: &str) -> Option<String> {
-    let pkg = dsh_plugins(home).join(format!("dsh-{vendor}-account-platform/lib/index.js"));
+fn account_token(root: &Path, plugins: &Path, vendor: &str) -> Option<String> {
+    let pkg = plugins.join(format!("dsh-{vendor}-account-platform/lib/index.js"));
     let text = std::fs::read_to_string(pkg).ok()?;
     let platform = text
         .split("credentialKey(\"")
         .nth(1)
         .and_then(|rest| rest.split('"').next())?;
     let record = format!("{platform}/default:");
-    let creds = std::fs::read_to_string(home.join(".dsh/.credentials.yaml")).ok()?;
+    let creds = std::fs::read_to_string(root.join(".credentials.yaml")).ok()?;
     let mut in_record = false;
     for line in creds.lines() {
         if line.trim_start().starts_with(&record) {
@@ -251,9 +284,9 @@ fn account_token(home: &Path, vendor: &str) -> Option<String> {
 
 /// Models from pi-ai's bundled catalog for the provider id, plus the
 /// endpoint the catalog declares (`baseUrl` on each model entry).
-fn bundled_catalog(home: &Path, provider: &str, route: &mut ResolvedRoute) {
-    let path = home.join(format!(
-        ".dsh/profiles/node_modules/@earendil-works/pi-ai/dist/providers/data/{provider}.json"
+fn bundled_catalog(root: &Path, provider: &str, route: &mut ResolvedRoute) {
+    let path = root.join(format!(
+        "profiles/node_modules/@earendil-works/pi-ai/dist/providers/data/{provider}.json"
     ));
     let Ok(text) = std::fs::read_to_string(path) else {
         return;
@@ -278,8 +311,8 @@ fn bundled_catalog(home: &Path, provider: &str, route: &mut ResolvedRoute) {
 
 /// Resolve a credential by its env name from `~/.dsh/.credentials.yaml`
 /// `refs:` — the same source dsh's credential service reads.
-fn credential(home: &Path, env_name: &str) -> Option<String> {
-    let text = std::fs::read_to_string(home.join(".dsh/.credentials.yaml")).ok()?;
+fn credential(root: &Path, env_name: &str) -> Option<String> {
+    let text = std::fs::read_to_string(root.join(".credentials.yaml")).ok()?;
     let mut in_refs = false;
     for line in text.lines() {
         if line.starts_with("refs:") {
@@ -301,27 +334,107 @@ fn credential(home: &Path, env_name: &str) -> Option<String> {
     None
 }
 
+/// Discover providers in the active DSH root, even without a user home.
+pub fn discover_dsh_providers() -> Vec<String> {
+    dsh_home()
+        .map(|root| discover_providers(&root, home().as_deref()))
+        .unwrap_or_default()
+}
+
+/// Discover providers for `home`. Only the active account inherits `DSH_HOME`.
+pub fn discover_dsh_providers_in(home: &Path) -> Vec<String> {
+    dsh_home_in(home)
+        .map(|root| discover_providers(&root, Some(home)))
+        .unwrap_or_default()
+}
+
+fn discover_providers(root: &Path, account: Option<&Path>) -> Vec<String> {
+    let mut providers = BTreeSet::new();
+    if let Ok(entries) = std::fs::read_dir(root.join("profiles")) {
+        for dir in entries.flatten() {
+            let Ok(text) = std::fs::read_to_string(dir.path().join("cordis.patch.yml")) else {
+                continue;
+            };
+            let mut in_providers = false;
+            for line in text.lines() {
+                if line.starts_with("    providers:") {
+                    in_providers = true;
+                    continue;
+                }
+                if in_providers {
+                    if !line.starts_with("      ") {
+                        in_providers = false;
+                        continue;
+                    }
+                    if let Some(rest) = line.strip_prefix("      ") {
+                        if let Some(id) = rest.strip_suffix(':') {
+                            if !id.is_empty() && !id.contains(' ') {
+                                providers.insert(id.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(entries) = account.and_then(|home| std::fs::read_dir(dsh_plugins(home)).ok()) {
+        for dir in entries.flatten() {
+            let name = dir.file_name().to_string_lossy().to_string();
+            if !name.starts_with("dsh-llm-") {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(dir.path().join("lib/index.js")) else {
+                continue;
+            };
+            for line in text.lines().take(60) {
+                if let Some(rest) = line.split("PROVIDER = \"").nth(1) {
+                    if let Some(id) = rest.split('"').next().filter(|id| !id.is_empty()) {
+                        providers.insert(id.to_string());
+                    }
+                }
+            }
+        }
+    }
+    providers.into_iter().collect()
+}
+
 /// Resolve one provider id against every installed declaration. `lane`
 /// filters patch-declared routes to the dsh profile the caller binds
 /// (`--profile <name>`); a builtin plugin route ignores lanes because it
 /// registers wherever dsh runs. Returns `None` when no declaration names
-/// the provider anywhere.
+/// the provider or multiple profiles match without an explicit binding.
 pub fn resolve_dsh_route(provider: &str, lane: Option<&str>) -> Option<ResolvedRoute> {
-    resolve_dsh_route_in(&home(), provider, lane)
+    resolve_route(&dsh_home()?, home().as_deref(), provider, lane)
 }
 
-fn resolve_dsh_route_in(home: &Path, provider: &str, lane: Option<&str>) -> Option<ResolvedRoute> {
-    let mut route = ResolvedRoute {
-        provider: provider.to_string(),
-        ..Default::default()
-    };
-    patch_routes(home, lane, &mut route);
+/// Resolve one provider id against declarations rooted under an explicit `home`
+/// directory (hermetic for isolated tests).
+pub fn resolve_dsh_route_in(
+    home: &Path,
+    provider: &str,
+    lane: Option<&str>,
+) -> Option<ResolvedRoute> {
+    resolve_route(&dsh_home_in(home)?, Some(home), provider, lane)
+}
+
+fn resolve_route(
+    root: &Path,
+    account: Option<&Path>,
+    provider: &str,
+    lane: Option<&str>,
+) -> Option<ResolvedRoute> {
+    if provider.is_empty() || provider.contains(['/', '\\']) {
+        return None;
+    }
+    let mut route = patch_route(root, lane, provider)?;
     let patched_base = route.base_url.clone();
     let patched_catalog = route.catalog.clone();
-    bundled_catalog(home, provider, &mut route);
-    let plugins = dsh_plugins(home);
+    bundled_catalog(root, provider, &mut route);
+    let plugins = account.map(dsh_plugins);
     let builtin_pkg = if route.lanes.is_empty() {
-        builtin_route(&plugins, provider, &mut route)
+        plugins
+            .as_deref()
+            .and_then(|plugins| builtin_route(plugins, provider, &mut route))
     } else {
         None
     };
@@ -340,14 +453,17 @@ fn resolve_dsh_route_in(home: &Path, provider: &str, lane: Option<&str>) -> Opti
         route.base_url = patched_base;
     }
     if let Some(env) = &route.api_key_env {
-        route.credential = credential(home, env).map(Credential::ApiKey);
-    } else if let Some(pkg) = &builtin_pkg {
+        route.credential = credential(root, env).map(Credential::ApiKey);
+    } else if let (Some(pkg), Some(plugins)) = (&builtin_pkg, plugins.as_deref()) {
         let variant = std::fs::read_to_string(plugins.join(format!("{pkg}/lib/index.js")))
             .unwrap_or_default();
         if variant.contains("x-dsh-auth-token") {
-            route.credential =
-                account_token(home, provider.strip_suffix("-account").unwrap_or(provider))
-                    .map(Credential::SessionToken);
+            route.credential = account_token(
+                root,
+                plugins,
+                provider.strip_suffix("-account").unwrap_or(provider),
+            )
+            .map(Credential::SessionToken);
         }
     }
     Some(route)
@@ -442,7 +558,7 @@ fn credential_endpoint_admitted(url: &str) -> bool {
 /// `~/.codex/models_cache.json`. `None` when the cache is absent or
 /// unreadable — the caller decides whether that warns.
 pub fn codex_catalog() -> Option<Vec<String>> {
-    let text = std::fs::read_to_string(home().join(".codex/models_cache.json")).ok()?;
+    let text = std::fs::read_to_string(home()?.join(".codex/models_cache.json")).ok()?;
     let doc = serde_json::from_str::<serde_json::Value>(&text).ok()?;
     Some(
         doc["models"]
@@ -530,6 +646,100 @@ mod tests {
         // the unrelated siblings' endpoints are never borrowed.
         let orphan = resolve_dsh_route_in(home.path(), "orphan", None).unwrap();
         assert_eq!(orphan.base_url, None);
+    }
+
+    #[test]
+    fn unbound_profiles_never_compose_an_endpoint_and_credential() {
+        let home = tempfile::tempdir().unwrap();
+        for (profile, field) in [
+            ("sdk", "baseURL: https://sdk.invalid"),
+            ("acp", "apiKeyEnv: ACP_REF"),
+        ] {
+            let patch = home
+                .path()
+                .join(format!(".dsh/profiles/{profile}/cordis.patch.yml"));
+            write(&patch, &format!("    providers:\n      alpha:\n        {field}\n        models:\n        - id: {profile}\n"));
+        }
+        write(
+            &home.path().join(".dsh/.credentials.yaml"),
+            &format!("refs:\n  ACP_REF: {}\n", fixture_value()),
+        );
+        assert!(resolve_dsh_route_in(home.path(), "alpha", None).is_none());
+        let sdk = resolve_dsh_route_in(home.path(), "alpha", Some("sdk")).unwrap();
+        assert_eq!(sdk.catalog, ["sdk"]);
+        assert!(sdk.credential.is_none());
+        let acp = resolve_dsh_route_in(home.path(), "alpha", Some("acp")).unwrap();
+        assert_eq!(acp.catalog, ["acp"]);
+        assert!(acp.base_url.is_none() && acp.credential.is_some());
+    }
+
+    #[test]
+    fn relocated_dsh_routes_use_only_the_selected_root() {
+        if let Ok(mode) = std::env::var("A4AA_TEST_DSH_ROOT") {
+            if mode == "absent" {
+                assert!(discover_dsh_providers().is_empty());
+                assert!(resolve_dsh_route("other", None).is_none());
+                return;
+            }
+            if mode == "account" {
+                assert_eq!(
+                    discover_dsh_providers_in(&std::env::current_dir().unwrap()),
+                    ["alpha"]
+                );
+            }
+            assert_eq!(discover_dsh_providers(), ["alpha"]);
+            let route = resolve_dsh_route("alpha", None).unwrap();
+            assert_eq!(route.base_url.as_deref(), Some("https://selected.invalid"));
+            assert!(
+                matches!(route.credential, Some(Credential::ApiKey(value)) if value == fixture_value())
+            );
+            assert_eq!(route.catalog, ["selected-model"]);
+            return;
+        }
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join("selected");
+        write(
+            &home.path().join(".dsh/profiles/sdk/cordis.patch.yml"),
+            "    providers:\n      other:\n",
+        );
+        write(
+            &root.join("profiles/acp/cordis.patch.yml"),
+            "    providers:\n      alpha:\n        apiKeyEnv: REF\n",
+        );
+        write(
+            &root
+                .join("profiles/node_modules/@earendil-works/pi-ai/dist/providers/data/alpha.json"),
+            r#"{"group":{"selected-model":{"baseUrl":"https://selected.invalid"}}}"#,
+        );
+        write(
+            &root.join(".credentials.yaml"),
+            &format!("refs:\n  REF: {}\n", fixture_value()),
+        );
+        let home = home.path().canonicalize().unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--exact",
+                "route::tests::relocated_dsh_routes_use_only_the_selected_root",
+            ])
+            .current_dir(&home)
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("DSH_HOME", root)
+            .env("A4AA_TEST_DSH_ROOT", "account");
+        assert!(child.status().unwrap().success());
+        child.env_remove("HOME").env_remove("USERPROFILE");
+        assert!(child
+            .env("A4AA_TEST_DSH_ROOT", "override")
+            .status()
+            .unwrap()
+            .success());
+        assert!(child
+            .env_remove("DSH_HOME")
+            .env("A4AA_TEST_DSH_ROOT", "absent")
+            .status()
+            .unwrap()
+            .success());
     }
 
     #[test]

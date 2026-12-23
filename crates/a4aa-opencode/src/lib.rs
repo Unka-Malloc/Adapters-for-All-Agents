@@ -10,7 +10,50 @@
 //!
 //! [`Dialect::adapt`]: a4aa::Dialect::adapt
 
+pub mod cli_json;
+mod contract;
 mod native;
+
+use a4aa::proto::openagent_serve::{ServeErrorCodes, ServeFlavor, ServePolicy};
+
+/// Reserved ports that OpenCode v1 `serve` avoids so peer local daemons never collide.
+pub const RESERVED_PORTS: &[u16] = &[
+    3000, 4096, 5173, 5494, 7228, 8080, 8443, 17328, 17329, 18765, 18789, 19001, 24189, 58627,
+];
+
+/// Operator environment overrides for the OpenCode executable path.
+pub const EXECUTABLE_ENVIRONMENT: &[&str] = &["OPENCODE_BIN"];
+
+/// OpenCode v1 loopback HTTP + SSE `serve` endpoint policy.
+pub const SERVE_SPEC: ServePolicy = ServePolicy {
+    identity: "opencode_serve",
+    flavor: ServeFlavor::OpenCodeDirectoryQuery,
+    default_port: 24173,
+    port_range_span: 16,
+    default_host: "127.0.0.1",
+    health_path: "/global/health",
+    session_probe_path: "/session",
+    config_path: "/config",
+    provider_path: "/provider",
+    state_dir: "opencode-serve",
+    state_schema_version: contract::SERVE_STATE,
+    default_health_timeout_ms: 45_000,
+    reserved_ports: RESERVED_PORTS,
+    executable_environment: EXECUTABLE_ENVIRONMENT,
+    default_executable: "opencode",
+    errors: ServeErrorCodes {
+        executable_missing: "opencode_executable_missing",
+        port_exhausted: "opencode_serve_port_exhausted",
+        start_failed: "opencode_serve_start_failed",
+        health_failed: "opencode_serve_health_failed",
+        attach_probe_failed: "opencode_serve_attach_probe_failed",
+        not_found: "opencode_serve_not_found",
+        request_failed: "opencode_serve_request_failed",
+        invalid_json: "opencode_serve_invalid_json",
+        invalid_state: "opencode_serve_state_invalid",
+        stop_failed: "opencode_serve_stop_failed",
+    },
+};
 
 use a4aa::card::{
     AgentCard, AgentSurface, AlternateLane, AttachmentSupport, DetectSurface, FeatureSurface,
@@ -20,6 +63,21 @@ use a4aa::dialect::{
     CommandSurface, McpSurface, PermissionSurface, PluginSurface, SubagentSurface, Target,
 };
 use a4aa::{AdaptationPlan, AgentSpec, ArtifactScope, Dialect, MechanismSet};
+
+/// Native hook evidence and wire adaptation for this card.
+pub fn hook_ops() -> &'static dyn a4aa::hooks::HookOps {
+    &a4aa::hooks::harnesses::OPENCODE
+}
+
+/// Bounded reads over a caller-authorized artifact.
+pub fn artifact_ops() -> &'static dyn a4aa::artifact::ArtifactOps {
+    card()
+}
+
+/// Restricted fresh, tool-disabled launch evidence.
+pub fn review_ops() -> &'static dyn a4aa::review::ReviewOps {
+    card()
+}
 
 pub use native::{native, NATIVE};
 
@@ -119,6 +177,7 @@ pub const AGENT: AgentCard = AgentCard {
             "{appdata}/opencode",
         ],
         apps: &[],
+        sources: &[],
     },
     features: FeatureSurface {
         // ACP `session/prompt` system guidance arrives through the

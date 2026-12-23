@@ -29,6 +29,27 @@ fn mount(home: &std::path::Path, extra: &[&str]) -> std::process::Output {
 }
 
 #[test]
+fn mount_respects_relocation_and_never_defaults_to_the_working_directory() {
+    let root = dsh_home();
+    let cwd = dsh_home();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_a4aa-dsh"));
+    cmd.current_dir(cwd.path())
+        .args(["mount", "--model", "fixture"])
+        .env_remove("HOME")
+        .env_remove("USERPROFILE")
+        .env("DSH_HOME", "");
+    assert!(!cmd.output().unwrap().status.success());
+    assert!(!cwd.path().join("profiles").exists());
+    assert!(cmd
+        .env("DSH_HOME", root.path())
+        .output()
+        .unwrap()
+        .status
+        .success());
+    assert!(root.path().join("profiles/acp/cordis.patch.yml").exists());
+}
+
+#[test]
 fn mount_binary_installs_the_patch_and_is_idempotent() {
     let home = dsh_home();
     let first = mount(home.path(), &[]);

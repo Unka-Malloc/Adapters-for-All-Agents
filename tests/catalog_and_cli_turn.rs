@@ -363,7 +363,7 @@ fn sanitized_and_explicit_fidelity_launches_observe_different_environments() {
     if std::env::var_os("FIXTURE_CHILD").is_none() {
         let dir = tempfile::tempdir().unwrap();
         let shell = dir.path().join("fixture-shell");
-        std::fs::write(&shell, "#!/bin/sh\nprintf '%s\\n' __A4AA_USER_SHELL_ENV_BEGIN_V1__ \"PATH=$PATH\" 'FIXTURE_ONLY=shell' 'FIXTURE_OVERRIDE=shell' __A4AA_USER_SHELL_ENV_END_V1__\n").unwrap();
+        std::fs::write(&shell, "#!/bin/sh\nprintf '%s\\n' __A4AA_USER_SHELL_ENV_BEGIN__ \"PATH=$PATH\" 'FIXTURE_ONLY=shell' 'FIXTURE_OVERRIDE=shell' __A4AA_USER_SHELL_ENV_END__\n").unwrap();
         std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).unwrap();
         let result = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", TEST])

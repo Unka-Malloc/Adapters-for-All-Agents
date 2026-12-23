@@ -23,6 +23,21 @@ use a4aa::dialect::{
 use a4aa::model::{BindingReceiptShape, PromptChannel, StreamMode};
 use a4aa::{AdaptationPlan, AgentSpec, ArtifactScope, Dialect, MechanismSet};
 
+/// Native hook evidence and wire adaptation for this card.
+pub fn hook_ops() -> &'static dyn a4aa::hooks::HookOps {
+    &a4aa::hooks::harnesses::KIMI_CODE
+}
+
+/// Bounded reads over a caller-authorized artifact.
+pub fn artifact_ops() -> &'static dyn a4aa::artifact::ArtifactOps {
+    card()
+}
+
+/// Restricted fresh, tool-disabled launch evidence.
+pub fn review_ops() -> &'static dyn a4aa::review::ReviewOps {
+    card()
+}
+
 pub use native::{native, NATIVE};
 
 /// The `kimicode` dialect: kimicode rules file plus shared SKILL.md skills.
@@ -61,6 +76,21 @@ pub const fn dialect() -> &'static Dialect {
 /// and embedded-context prompts, MCP http/sse. Its auth method is a
 /// `_meta.terminal-auth` contract — the host spawns `kimi login` in a
 /// terminal — not a key `authenticate` can carry, so `auth_key` is `None`.
+/// Kimi Code ACP launch contract: top-level `--model` and `--auto` flags
+/// precede `acp`, and `KIMI_MODEL_THINKING_EFFORT` controls reasoning tiers.
+pub const ACP_LAUNCH: a4aa::AcpLaunchProfile = a4aa::AcpLaunchProfile {
+    spawn_args: &["acp"],
+    settings_after_spawn_args: false,
+    model_arg: Some("--model"),
+    thinking_effort_env: Some("KIMI_MODEL_THINKING_EFFORT"),
+    supported_thinking_efforts: &["low", "high", "max"],
+    allow_all_arg: Some("--auto"),
+    mode_arg: None,
+    mode_env: None,
+    ignored_modes: &[],
+    readiness_check: None,
+};
+
 pub const AGENT: AgentCard = AgentCard {
     id: "kimicode",
     label: "Kimi Code",
@@ -75,6 +105,7 @@ pub const AGENT: AgentCard = AgentCard {
         // `--output-format stream-json` emits NDJSON, `-S` resumes a
         // session id the host already knows.
         surface: AgentSurface::Cli(CliSurface {
+            review: a4aa::CliReview::UNSUPPORTED,
             args: &[
                 "-p",
                 "{prompt}",
@@ -114,6 +145,7 @@ pub const AGENT: AgentCard = AgentCard {
         config: &["{home}/.kimi-code/config.toml"],
         detection: &["{home}/.kimi-code"],
         apps: &[],
+        sources: &[],
     },
     features: FeatureSurface {
         instructions: InstructionChannel::Compose,
@@ -124,7 +156,7 @@ pub const AGENT: AgentCard = AgentCard {
         permission_default: None,
         seatbelted_permission: None,
         attachments: AttachmentSupport::None,
-        effort: false,
+        effort: true,
         steer: false,
         models: ModelCatalog::None,
     },
