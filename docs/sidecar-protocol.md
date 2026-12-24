@@ -35,7 +35,7 @@ crate's adapters verbatim — one subprocess per host process.
 | --- | --- | --- |
 | `ping` | `{}` | `{protocol: "a4aa.v1", version: <crate version>}` |
 | `session/open` | `{spec: AgentSpec, cwd?, env?: {K: V}, resume?, options?: {model?, mode?, effort?, permission?}}` | `{sessionId, nativeSessionId, capabilities, agentInfo, sessionState}` |
-| `session/prompt` | `{sessionId, text, model?, effort?}` | `TurnOutcome` (`{stopReason, text?, usage?}`) |
+| `session/prompt` | `{sessionId, text, model?, effort?}` | `TurnOutcome` (`{stopReason, text, truncated, exitCode, usage}` — `stopReason` and `text` are strings, `truncated` is a boolean, `exitCode` is an integer or null, and `usage` is `TokenUsage` or null) |
 | `session/cancel` | `{sessionId}` | `{}` |
 | `session/close` | `{sessionId}` | `{}` (idempotent) |
 
