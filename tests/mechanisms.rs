@@ -710,7 +710,7 @@ fn native_hook_plan_projects_into_the_mixed_adaptation_plan() {
         }],
         ..Default::default()
     };
-    let installation = a4aa::hooks::adapt(&a4aa::hooks::harnesses::CODEX.surface, &set.hooks);
+    let installation = a4aa::hooks::adapt(&a4aa_codex::hooks().surface, &set.hooks);
     let plan = a4aa_codex::adapt(&set);
     for artifact in &installation.artifacts {
         let projected = plan

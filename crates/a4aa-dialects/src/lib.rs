@@ -2,8 +2,9 @@
 //! `a4aa-<agent>` dialect crates.
 //!
 //! This crate exists for **multi-agent hosts** that need runtime lookup by
-//! dialect name (for example a `--dialect <name>` flag). It pulls in every
-//! adapter crate, so depending on it compiles all dialect descriptors into
+//! dialect name (for example a `--dialect <name>` flag), including the
+//! adapter-owned card and raw context/hook/statistics surfaces. It pulls in
+//! every adapter crate, so depending on it compiles all dialect descriptors into
 //! the binary.
 //!
 //! **Single-agent hosts should not use this crate.** A host that only ever
@@ -14,7 +15,10 @@
 pub mod freshness;
 
 use a4aa::card::AgentCard;
+use a4aa::context::ContextSurface;
+use a4aa::hooks::RawHookSurface;
 use a4aa::native::NativeCapability;
+use a4aa::stats::StatisticsSurface;
 use a4aa::Dialect;
 
 /// `(name, descriptor)` pairs for every adapter crate in the workspace.
@@ -130,6 +134,108 @@ fn card_by_alias(id: &str) -> Option<&'static AgentCard> {
 /// Every published `(name, card)` pair.
 pub fn cards() -> impl Iterator<Item = (&'static str, &'static AgentCard)> {
     CARDS.iter().copied()
+}
+
+/// `(name, raw context surface)` for every adapter crate.
+static CONTEXTS: &[(&str, ContextSurface)] = &[
+    ("antigravity", a4aa_antigravity::CONTEXT),
+    ("claude", a4aa_claude::CONTEXT),
+    ("codex", a4aa_codex::CONTEXT),
+    ("commandcode", a4aa_command_code::CONTEXT),
+    ("copilot", a4aa_copilot::CONTEXT),
+    ("cursor", a4aa_cursor::CONTEXT),
+    ("devin", a4aa_devin::CONTEXT),
+    ("dsh", a4aa_dsh::CONTEXT),
+    ("factory", a4aa_factory::CONTEXT),
+    ("grok", a4aa_grok::CONTEXT),
+    ("hermes", a4aa_hermes::CONTEXT),
+    ("kilocode", a4aa_kilo_code::CONTEXT),
+    ("kimicode", a4aa_kimi_code::CONTEXT),
+    ("kiro", a4aa_kiro::CONTEXT),
+    ("openclaw", a4aa_open_claw::CONTEXT),
+    ("opencode", a4aa_opencode::CONTEXT),
+    ("pi", a4aa_pi::CONTEXT),
+];
+
+/// Look an agent's raw context surface up by id.
+pub fn context(name: &str) -> Option<ContextSurface> {
+    CONTEXTS
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, surface)| *surface)
+}
+
+/// Every published `(name, raw context surface)` pair.
+pub fn contexts() -> impl Iterator<Item = (&'static str, ContextSurface)> {
+    CONTEXTS.iter().copied()
+}
+
+/// `(name, raw hook surface)` for every adapter crate.
+static HOOKS: &[(&str, RawHookSurface)] = &[
+    ("antigravity", a4aa_antigravity::HOOKS),
+    ("claude", a4aa_claude::HOOKS),
+    ("codex", a4aa_codex::HOOKS),
+    ("commandcode", a4aa_command_code::HOOKS),
+    ("copilot", a4aa_copilot::HOOKS),
+    ("cursor", a4aa_cursor::HOOKS),
+    ("devin", a4aa_devin::HOOKS),
+    ("dsh", a4aa_dsh::HOOKS),
+    ("factory", a4aa_factory::HOOKS),
+    ("grok", a4aa_grok::HOOKS),
+    ("hermes", a4aa_hermes::HOOKS),
+    ("kilocode", a4aa_kilo_code::HOOKS),
+    ("kimicode", a4aa_kimi_code::HOOKS),
+    ("kiro", a4aa_kiro::HOOKS),
+    ("openclaw", a4aa_open_claw::HOOKS),
+    ("opencode", a4aa_opencode::HOOKS),
+    ("pi", a4aa_pi::HOOKS),
+];
+
+/// Look an agent's raw hook surface up by id.
+pub fn hooks(name: &str) -> Option<RawHookSurface> {
+    HOOKS
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, surface)| *surface)
+}
+
+/// Every published `(name, raw hook surface)` pair.
+pub fn hook_surfaces() -> impl Iterator<Item = (&'static str, RawHookSurface)> {
+    HOOKS.iter().copied()
+}
+
+/// `(name, native statistics surface)` for every adapter crate.
+static STATISTICS: &[(&str, StatisticsSurface)] = &[
+    ("antigravity", a4aa_antigravity::STATISTICS),
+    ("claude", a4aa_claude::STATISTICS),
+    ("codex", a4aa_codex::STATISTICS),
+    ("commandcode", a4aa_command_code::STATISTICS),
+    ("copilot", a4aa_copilot::STATISTICS),
+    ("cursor", a4aa_cursor::STATISTICS),
+    ("devin", a4aa_devin::STATISTICS),
+    ("dsh", a4aa_dsh::STATISTICS),
+    ("factory", a4aa_factory::STATISTICS),
+    ("grok", a4aa_grok::STATISTICS),
+    ("hermes", a4aa_hermes::STATISTICS),
+    ("kilocode", a4aa_kilo_code::STATISTICS),
+    ("kimicode", a4aa_kimi_code::STATISTICS),
+    ("kiro", a4aa_kiro::STATISTICS),
+    ("openclaw", a4aa_open_claw::STATISTICS),
+    ("opencode", a4aa_opencode::STATISTICS),
+    ("pi", a4aa_pi::STATISTICS),
+];
+
+/// Look an agent's native statistics surface up by id.
+pub fn statistics(name: &str) -> Option<StatisticsSurface> {
+    STATISTICS
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, surface)| *surface)
+}
+
+/// Every published `(name, native statistics surface)` pair.
+pub fn statistics_surfaces() -> impl Iterator<Item = (&'static str, StatisticsSurface)> {
+    STATISTICS.iter().copied()
 }
 
 /// `(name, native-capability table)` for every adapter crate.
@@ -268,5 +374,28 @@ mod tests {
                 Some(table.last_verified)
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod raw_surface_registry_tests {
+    use super::*;
+
+    #[test]
+    fn raw_registries_cover_every_card_and_project_the_same_surfaces() {
+        for (name, card) in cards() {
+            let context = context(name).expect("context surface registered");
+            assert_eq!(context.roots, card.history);
+            let hooks = hooks(name).expect("hook surface registered");
+            a4aa::hooks::validate_raw_hook_surface(&hooks).unwrap();
+            assert_eq!(hooks.surface, card.dialect.hooks);
+            let statistics = statistics(name).expect("statistics surface registered");
+            assert_eq!(statistics.live, card.usage.live);
+            assert_eq!(statistics.transcript, card.usage.transcript);
+            assert_eq!(statistics.hosted, card.usage.hosted);
+        }
+        assert_eq!(contexts().count(), cards().count());
+        assert_eq!(hook_surfaces().count(), cards().count());
+        assert_eq!(statistics_surfaces().count(), cards().count());
     }
 }

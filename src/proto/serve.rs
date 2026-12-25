@@ -882,11 +882,11 @@ fn assistant_carries_output(message: &Value) -> bool {
             None => {}
         }
         // Any part the server attached reported usage to is evidence.
-        if token_usage_detector::agent::from_opencode_tokens(&part["tokens"]).is_some() {
+        if crate::stats::token_usage_from_opencode(&part["tokens"]).is_some() {
             return true;
         }
     }
-    token_usage_detector::agent::from_opencode_tokens(&message["tokens"]).is_some()
+    crate::stats::token_usage_from_opencode(&message["tokens"]).is_some()
 }
 
 /// A quota refusal that answered an admission call — session create,
@@ -1000,9 +1000,7 @@ fn collect_output(messages: &[Value], marker_ms: u64) -> (String, Option<TokenUs
                 }
             }
         }
-        if let Some(reported) =
-            token_usage_detector::agent::from_opencode_tokens(&message["tokens"])
-        {
+        if let Some(reported) = crate::stats::token_usage_from_opencode(&message["tokens"]) {
             usage = Some(reported);
         }
     }

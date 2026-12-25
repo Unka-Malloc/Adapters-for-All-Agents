@@ -11,13 +11,9 @@ pub struct Harness {
     pub native_note: &'static str,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum NativeStatus {
-    Native,
-    NotOffered,
-    Unadapted,
-    NonNative,
-}
+/// Hook-native status is the base raw-surface vocabulary; the alias keeps
+/// the established harness API without maintaining two parallel enums.
+pub type NativeStatus = super::HookNativeStatus;
 
 pub const ANTIGRAVITY: Harness = Harness {
     id: "antigravity",

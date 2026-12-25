@@ -40,7 +40,6 @@ name = "a4aa"
 path = "src/bin/a4aa.rs"
 
 [dependencies]
-acop-usage-core = "0.1.0"
 rusqlite = { version = "0.40", features = ["bundled"] }
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
@@ -71,7 +70,6 @@ agent-client-protocol = { version = "3.3.0", features = ["unstable_end_turn_toke
 # Cross-platform supervised process trees (process groups on Unix, Job
 # Objects on Windows) with a tokio-facing child handle.
 command-group = { version = "5.0.1", features = ["with-tokio"] }
-token-usage-detector = "0.2.2"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

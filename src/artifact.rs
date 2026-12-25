@@ -1,71 +1,10 @@
-pub use acop_usage_core::SqliteUsageSpec;
-use serde::{Deserialize, Serialize};
-/// A declared native artifact store.
-#[derive(Clone, Copy, Debug)]
-pub struct HistoryRoot {
-    /// `{home}`-relative path template.
-    pub path: &'static str,
-    /// Stable kind label the descriptor reports
-    /// (`"claude-project-transcripts"`, `"codex-session-store"`, …).
-    pub kind: &'static str,
-    pub store: StoreKind,
-}
+pub use crate::context::{HistoryRoot, StoreKind};
+pub use crate::stats::{SqliteUsageSpec, TranscriptUsage, UsageTemporality};
 
-/// How a history root is physically stored.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum StoreKind {
-    JsonlFile,
-    JsonlDir,
-    SqliteDb,
-    MarkdownFile,
-    Directory,
-    Other,
-}
-
-/// Whether a counter reading is the change over its window or a running
-/// total since the series origin — the declaration a store owes so a
-/// consumer never has to guess which shape a field is.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum UsageTemporality {
-    /// The record reports the usage of its own turn/message.
-    Delta,
-    /// The record reports a running total inside one series.
-    Cumulative,
-}
-
-/// Token-accounting locations inside persisted records — the artifact
-/// half of a4aa's `UsageSurface` (live-wire and hosted counters stay
-/// there). Declared facts only: a counter the agent does not report
-/// stays absent. A usage consumer reads sessions through `decode` plus
-/// this spec — it never needs a parallel store adapter.
-#[derive(Clone, Copy, Debug)]
-pub struct TranscriptUsage {
-    /// `HistoryRoot::kind` holding token records.
-    pub root: &'static str,
-    /// Record discriminator `(dotted path, equals value)` — only matching
-    /// records carry counters. `None`: any record bearing `container` is a
-    /// usage record (for stores that mark usage by presence, not type).
-    pub record: Option<(&'static str, &'static str)>,
-    /// Dotted path to the counter object inside a matching record.
-    pub container: &'static str,
-    /// Field names read as input/prompt tokens; first present wins.
-    pub input: &'static [&'static str],
-    /// Field names read as cached input tokens.
-    pub cached: &'static [&'static str],
-    /// Field names read as output/completion tokens.
-    pub output: &'static [&'static str],
-    /// Field names read as a reported total; empty where the store has
-    /// none — the consumer sums, the declaration never invents a total.
-    pub total: &'static [&'static str],
-    /// Whether the counters are per-record deltas or a running series —
-    /// a fact the store declares, never something the consumer infers.
-    pub temporality: UsageTemporality,
-}
-
+use crate::stats::ReportedTokens;
 use crate::AgentCard;
-use acop_usage_core::ReportedTokens;
 use rusqlite::{Connection, MAIN_DB};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,

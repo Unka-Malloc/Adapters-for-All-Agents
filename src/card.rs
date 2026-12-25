@@ -783,32 +783,12 @@ pub struct OsPath {
     pub oses: &'static [&'static str],
 }
 
-pub use crate::artifact::{
-    HistoryRoot, SqliteUsageSpec, StoreKind, TranscriptUsage, UsageTemporality,
+// Raw store and statistics vocabulary is owned by this crate. Re-exported
+// here so `AgentCard` stays the single aggregate descriptor.
+pub use crate::context::{ContextSurface, HistoryRoot, StoreKind};
+pub use crate::stats::{
+    LiveUsage, SqliteUsageSpec, StatisticsSurface, TranscriptUsage, UsageSurface, UsageTemporality,
 };
-
-/// Token-accounting locations. Declared facts only — a counter the agent
-/// does not report stays absent everywhere downstream.
-pub struct UsageSurface {
-    /// Live stream: which event carries a usage object and where inside it.
-    pub live: Option<LiveUsage>,
-    /// Session store: how token counters appear in persisted records.
-    pub transcript: Option<TranscriptUsage>,
-    /// Vendors whose only token accounting is a hosted API: the canonical
-    /// endpoint. The credential and request shape stay the consumer's —
-    /// the card records where the authoritative numbers live.
-    pub hosted: Option<&'static str>,
-}
-
-/// Usage on the wire.
-pub struct LiveUsage {
-    /// Event discriminator — a notification method on an rpc lane, or the
-    /// value a stdout line's event/type field carries on a `jsonLines` cli
-    /// lane.
-    pub event: &'static str,
-    /// Dotted path to the counter object inside the event.
-    pub path: &'static str,
-}
 
 /// Natively supported features — declared facts, not negotiated state.
 /// Runtime-negotiated capabilities ride on [`crate::model::Capabilities`].

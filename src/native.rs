@@ -111,15 +111,15 @@ pub const fn cell(status: NativeStatus, note: &'static str) -> Cell {
     Cell { status, note }
 }
 
-pub const fn hook_cell(harness: crate::hooks::Harness) -> Cell {
+pub const fn hook_cell(hooks: crate::hooks::RawHookSurface) -> Cell {
     Cell {
-        status: match harness.native_status {
-            crate::hooks::NativeStatus::Native => NativeStatus::Native,
-            crate::hooks::NativeStatus::NotOffered => NativeStatus::NotOffered,
-            crate::hooks::NativeStatus::Unadapted => NativeStatus::Unadapted,
-            crate::hooks::NativeStatus::NonNative => NativeStatus::NonNative,
+        status: match hooks.native_status {
+            crate::hooks::HookNativeStatus::Native => NativeStatus::Native,
+            crate::hooks::HookNativeStatus::NotOffered => NativeStatus::NotOffered,
+            crate::hooks::HookNativeStatus::Unadapted => NativeStatus::Unadapted,
+            crate::hooks::HookNativeStatus::NonNative => NativeStatus::NonNative,
         },
-        note: harness.native_note,
+        note: hooks.native_note,
     }
 }
 

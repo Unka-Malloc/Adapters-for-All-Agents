@@ -34,16 +34,28 @@ servers, native-profile selection) is translated into an agent-native
 normalization, contract encoding, and declaration lowering. Resolve
 `a4aa_dialects::hook_ops(name)` or a provider's `hook_ops()` and pass that
 handle to the hook engine for domain rules and transactional installation.
-Unknown child inheritance is not proof of a delivery guarantee.
+Unknown child inheritance is not proof of a delivery guarantee. Each adapter
+also publishes `HOOKS`/`hooks()`: the raw configuration location, native
+event table, native status and response-packet shape for its own agent.
 
-Agent token counters and vendor-shaped usage normalization are provided by token-usage-detector from Agent-Statistics. A4AA acquires protocol records and forwards the reported counters; it does not aggregate charges or own a usage ledger.
+Native token-counter extraction and vendor-shaped usage normalization are
+owned by A4AA's lane primitives. Each adapter crate also publishes a
+`StatisticsSurface` (`STATISTICS`/`statistics()`) describing which live,
+transcript, hosted, and SQLite usage sources exist. A4AA acquires protocol
+records and forwards the reported counters; it does not aggregate charges or
+own a usage ledger.
 
 `a4aa::artifact::ArtifactOps` reads an already-authorized, size-pinned JSONL
 snapshot or a read-only SQLite connection for one exact session. It reports
 only explicit parent evidence, not message links. `ReadBounds` caps bytes,
 row size, records and content fan-out. Other surfaces report `Unsupported`.
-A raw page is not a public response: consume `acop` directly for redacted
-selection, context operations and usage rollups.
+A raw page is not a public response: redaction, selection, context operations
+and usage rollups belong to downstream consumers.
+
+`a4aa::context` owns the raw conversation-storage primitives those consumers
+read: root location templates, host-token expansion, deterministic file
+enumeration, JSONL decoding and text reads. Each adapter crate publishes the
+same facts as `CONTEXT`/`context()` without A4AA depending on the consumer.
 
 `a4aa::permission` owns normalized ACP permission evidence. `PermissionOps`
 projects one `session/request_permission` frame into a validated typed request
@@ -70,9 +82,9 @@ let plan = a4aa_pi::adapt(&mechanisms); // or a4aa::adapt(a4aa_pi::dialect(), &s
 
 | Crate | Agent knowledge it owns |
 | --- | --- |
-| `a4aa` (this crate) | Native operators and vocabulary: `MechanismSet`, `Dialect`/surface types, the `adapt` engine, `Dialect::generic()`; native hook lowering and artifact reads |
-| `crates/a4aa-<agent>` | That agent's `Dialect` const: skills/commands/subagents paths, permission/MCP config surfaces, and its A4AA operator handles |
-| `crates/a4aa-dialects` | Optional name→`Dialect` registry and read-only freshness/CLI-surface probe for multi-agent hosts. Pulls in all adapters; single-agent hosts should not use it |
+| `a4aa` (this crate) | Native operators and vocabulary: `MechanismSet`, `Dialect`/surface types, the `adapt` engine, `Dialect::generic()`; native hook lowering, artifact reads, and lane-neutral raw context/hook/statistics primitives |
+| `crates/a4aa-<agent>` | That agent's `Dialect` const: skills/commands/subagents paths, permission/MCP config surfaces, its A4AA operator handles, and its raw `CONTEXT`, `HOOKS`, and `STATISTICS` descriptors |
+| `crates/a4aa-dialects` | Optional name→`Dialect`/card/raw-surface registry and read-only freshness/CLI-surface probe for multi-agent hosts. Pulls in all adapters; single-agent hosts should not use it |
 
 Every adapter crate is independently installable and independently
 maintained — a change to `a4aa-codex`'s descriptor never touches
@@ -169,7 +181,7 @@ fail closed to `cancelled`. The full method table is
 scripts/verify.sh   # fmt + clippy + cargo test --all-targets
 ```
 
-The counter contracts `acop-usage-core` and `token-usage-detector` resolve from crates.io. The `ahe` and `acop` domains consume A4AA, not the reverse.
+The workspace is self-contained with respect to sibling agent-platform repositories: adapter crates depend only on `a4aa`, raw context/hook/statistics primitives live in the base crate, and consumers such as hook engines, context operators or analytics read those surfaces one-way rather than being depended on.
 
 ## Status
 

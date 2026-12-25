@@ -45,7 +45,7 @@ pub const NATIVE: NativeCapability = NativeCapability {
     },
     config: ConfigLocations {
         settings: "{home}/.dsh/.credentials.yaml",
-        hooks: a4aa::hooks::harnesses::DSH.config_path,
+        hooks: crate::HOOKS.config_path,
         permissions: "",
         model_catalog: "ACP session/new configOptions (shipped providers plus a Command Code route provisioned by `a4aa-dsh mount`); SDK initialize provider/model",
     },
@@ -77,7 +77,7 @@ pub const NATIVE: NativeCapability = NativeCapability {
         instruction_channel: cell(NativeStatus::Native, "compose into prompt"),
         permission_modes: cell(NativeStatus::NotOffered, "no permission selector"),
         skills: cell(NativeStatus::Native, ".dsh/skills"),
-        hooks: a4aa::native::hook_cell(a4aa::hooks::harnesses::DSH),
+        hooks: a4aa::native::hook_cell(crate::HOOKS),
         subagents: cell(NativeStatus::NotOffered, "SubagentSurface::None"),
         plugins: cell(NativeStatus::NotOffered, "PluginSurface::None"),
     },

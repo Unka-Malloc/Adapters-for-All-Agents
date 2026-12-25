@@ -32,7 +32,7 @@ pub const NATIVE: NativeCapability = NativeCapability {
     },
     config: ConfigLocations {
         settings: "{home}/.copilot/settings.json",
-        hooks: a4aa::hooks::harnesses::COPILOT.config_path,
+        hooks: crate::HOOKS.config_path,
         permissions: "flag-based --allow-all-tools/--deny-tool/--allow-all, not a mode selector",
         model_catalog: "",
     },
@@ -61,7 +61,7 @@ pub const NATIVE: NativeCapability = NativeCapability {
             NativeStatus::Native,
             ".github/skills + ~/.copilot/skills; copilot skill",
         ),
-        hooks: a4aa::native::hook_cell(a4aa::hooks::harnesses::COPILOT),
+        hooks: a4aa::native::hook_cell(crate::HOOKS),
         subagents: cell(
             NativeStatus::Native,
             ".github/agents + ~/.copilot/agents *.agent.md; --agent",

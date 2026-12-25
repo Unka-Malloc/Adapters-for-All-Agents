@@ -60,8 +60,9 @@ fn master_doc_covers_every_native_table() {
             doc.contains(&surfaces),
             "interaction-surface row missing or stale: {surfaces}"
         );
-        // The hook cells are adapter-owned (`config.hooks` is the
-        // harness's `config_path`; `primitives.hooks` is its native status)
+        // The hook cells come from the owning adapter's raw surface now
+        // (`config.hooks` is its `config_path`; `primitives.hooks` is its
+        // native status)
         // — pin both the way the surface row is pinned so a moved source
         // cannot drift silently.
         let config_row = doc_row(

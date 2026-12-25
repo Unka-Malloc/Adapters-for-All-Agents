@@ -238,7 +238,7 @@ pub fn validate(hooks: &[HookDecl]) -> Result<(), &'static str> {
 // ----------------------------- descriptor ---------------------------------
 
 /// How an agent stores lifecycle hooks.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HookSurface {
     /// No hook store — every hook reports unsupported.
     None,
@@ -291,12 +291,184 @@ pub enum HookSurface {
 }
 
 /// Generated-code dialects for [`HookSurface::Extension`].
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExtensionKind {
     /// `~/.pi/agent/extensions/*.ts`: `pi.on('<event>', …)`.
     Pi,
     /// `~/.config/opencode/plugins/*.js`: plugin event handlers.
     OpenCode,
+}
+
+// ------------------------- raw hook surface -------------------------------
+
+/// Whether the external agent natively offers the hook mechanism A4AA
+/// describes. This is a fact about the external surface, not a verdict on a
+/// semantic declaration.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HookNativeStatus {
+    Native,
+    NotOffered,
+    Unadapted,
+    NonNative,
+}
+
+/// One row in the agent's native hook-event table.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NativeHookEvent {
+    /// A4AA's semantic event vocabulary.
+    pub event: HookEvent,
+    /// The exact event spelling or object key the external agent uses.
+    pub native_name: &'static str,
+}
+
+/// Build one native-event table row in a `const` item.
+pub const fn native_hook_event(event: HookEvent, native_name: &'static str) -> NativeHookEvent {
+    NativeHookEvent { event, native_name }
+}
+
+/// Channel through which a hook returns its result to the agent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HookResponseChannel {
+    /// No response channel exists; observers only run.
+    None,
+    /// The hook writes one JSON object on stdout.
+    StdoutJson,
+    /// The generated observer reports failures to the host diagnostic log;
+    /// it has no veto or injection channel.
+    HostDiagnosticLog,
+    /// The external agent has a hook shape whose response contract has not
+    /// been carded yet.
+    Unspecified,
+}
+
+/// Structured description of a native hook response packet. The schema text
+/// is deliberately declarative; exact per-event acceptance remains the
+/// external agent's runtime contract.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HookResponseFormat {
+    pub channel: HookResponseChannel,
+    pub schema: &'static str,
+    pub decision_field: Option<&'static str>,
+    pub reason_field: Option<&'static str>,
+    pub context_field: Option<&'static str>,
+    pub rewrite_field: Option<&'static str>,
+}
+
+impl HookResponseFormat {
+    pub const NONE: Self = Self {
+        channel: HookResponseChannel::None,
+        schema: "no hook response channel",
+        decision_field: None,
+        reason_field: None,
+        context_field: None,
+        rewrite_field: None,
+    };
+
+    pub const CLAUDE_JSON: Self = Self {
+        channel: HookResponseChannel::StdoutJson,
+        schema: "stdout JSON object: decision?, reason?, systemMessage?, followup_message?, hookSpecificOutput.{hookEventName,additionalContext?,updatedInput?}",
+        decision_field: Some("decision"),
+        reason_field: Some("reason"),
+        context_field: Some("hookSpecificOutput.additionalContext"),
+        rewrite_field: Some("hookSpecificOutput.updatedInput"),
+    };
+
+    pub const NAMED_BUNDLE_JSON: Self = Self {
+        channel: HookResponseChannel::StdoutJson,
+        schema: "stdout JSON object keyed by native event: decision/reason/overwrite or injectSteps/terminationBehavior",
+        decision_field: Some("decision"),
+        reason_field: Some("reason"),
+        context_field: Some("injectSteps[].ephemeralMessage"),
+        rewrite_field: Some("overwrite"),
+    };
+
+    pub const FLAT_JSON: Self = Self {
+        channel: HookResponseChannel::StdoutJson,
+        schema: "stdout JSON object: continue?, followup_message?, additional_context?",
+        decision_field: Some("continue"),
+        reason_field: None,
+        context_field: Some("additional_context"),
+        rewrite_field: None,
+    };
+
+    pub const FLAT_BUNDLE_JSON: Self = Self {
+        channel: HookResponseChannel::StdoutJson,
+        schema: "stdout JSON object with top-level additionalContext?; the remaining Copilot verdict contract is unprobed",
+        decision_field: None,
+        reason_field: None,
+        context_field: Some("additionalContext"),
+        rewrite_field: None,
+    };
+
+    pub const OBSERVER_LOG: Self = Self {
+        channel: HookResponseChannel::HostDiagnosticLog,
+        schema: "no structured response; observer failures are diagnostic records with event, command and reason",
+        decision_field: None,
+        reason_field: Some("reason"),
+        context_field: None,
+        rewrite_field: None,
+    };
+}
+
+/// The raw hook contract owned by one external agent adapter: where the
+/// hook configuration lives, which native events exist, how response
+/// packets are shaped, and the storage descriptor A4AA uses when asked to
+/// materialize semantic hooks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RawHookSurface {
+    pub surface: HookSurface,
+    pub config_path: &'static str,
+    pub native_status: HookNativeStatus,
+    pub native_note: &'static str,
+    pub native_events: &'static [NativeHookEvent],
+    pub response: HookResponseFormat,
+}
+
+impl RawHookSurface {
+    /// `true` when the raw event table exactly covers the events the
+    /// storage lowering surface can adapt. Unadapted external shapes may
+    /// have an empty table while their shape remains uncarded.
+    pub fn table_matches_storage(&self) -> bool {
+        let expected: Vec<(HookEvent, &'static str)> = match self.surface {
+            HookSurface::None => Vec::new(),
+            HookSurface::Claude { events, .. } | HookSurface::ClaudeBundle { events, .. } => events
+                .iter()
+                .copied()
+                .map(|event| (event, event.claude_name()))
+                .collect(),
+            HookSurface::NamedBundle { map, .. }
+            | HookSurface::Flat { map, .. }
+            | HookSurface::FlatBundle { map, .. }
+            | HookSurface::Extension { map, .. } => map.to_vec(),
+        };
+        let actual: Vec<(HookEvent, &'static str)> = self
+            .native_events
+            .iter()
+            .map(|event| (event.event, event.native_name))
+            .collect();
+        expected == actual
+    }
+}
+
+/// Validate the structural coherence of an adapter-owned raw hook surface.
+pub fn validate_raw_hook_surface(surface: &RawHookSurface) -> Result<(), &'static str> {
+    if !surface.table_matches_storage() {
+        return Err("raw hook native event table does not match its storage surface");
+    }
+    if surface.native_note.trim().is_empty() {
+        return Err("raw hook native note is empty");
+    }
+    if matches!(
+        surface.native_status,
+        HookNativeStatus::Native | HookNativeStatus::NonNative
+    ) && surface.config_path.trim().is_empty()
+    {
+        return Err("native hook surface requires a config path description");
+    }
+    if surface.response.schema.trim().is_empty() {
+        return Err("raw hook response schema is empty");
+    }
+    Ok(())
 }
 
 // ----------------------------- plan types ---------------------------------

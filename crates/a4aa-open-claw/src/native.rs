@@ -34,7 +34,7 @@ pub const NATIVE: NativeCapability = NativeCapability {
     },
     config: ConfigLocations {
         settings: "{home}/.openclaw",
-        hooks: a4aa::hooks::harnesses::OPEN_CLAW.config_path,
+        hooks: crate::HOOKS.config_path,
         permissions: "",
         model_catalog: "openclaw models",
     },
@@ -57,7 +57,7 @@ pub const NATIVE: NativeCapability = NativeCapability {
         instruction_channel: cell(NativeStatus::Native, "compose into prompt"),
         permission_modes: cell(NativeStatus::NotOffered, "no permission selector"),
         skills: cell(NativeStatus::Native, ".openclaw/skills"),
-        hooks: a4aa::native::hook_cell(a4aa::hooks::harnesses::OPEN_CLAW),
+        hooks: a4aa::native::hook_cell(crate::HOOKS),
         subagents: cell(NativeStatus::Native, ".openclaw/agents"),
         plugins: cell(NativeStatus::NotOffered, "PluginSurface::None"),
     },
