@@ -280,7 +280,7 @@ fn two_real_install_sources_enumerate_in_declared_priority_order() {
 
 #[test]
 fn a_path_wrapper_delegating_into_the_bundle_joins_that_source() {
-    let home = source_fixture_home("exec-wrapper");
+    let home = source_fixture_home("exec-wrapper with space");
     let manifest = two_channel_manifest();
     let bundled = home
         .join("Applications")
@@ -298,7 +298,7 @@ fn a_path_wrapper_delegating_into_the_bundle_joins_that_source() {
     write_executable(&wrapper);
     fs::write(
         &wrapper,
-        format!("#!/bin/sh\nexec {} \"$@\"\n", bundled.display()),
+        format!("#!/bin/sh\nexec \"{}\" \"$@\"\n", bundled.display()),
     )
     .unwrap();
 

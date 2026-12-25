@@ -847,7 +847,7 @@ impl ScanManifest {
             let dirs = expand_source_binary_dirs(&source.binary_dirs, os, roots, self);
             sources[index]
                 .executables
-                .extend(self.find_binaries_per_dir(&names, &dirs));
+                .extend(self.find_binaries_per_dir_with_roots(&names, &dirs, roots));
         }
 
         // PATH launchers, attributed after wrapper re-classification.
@@ -860,7 +860,7 @@ impl ScanManifest {
                 continue;
             }
             let names: Vec<&str> = source.path_binaries.iter().map(String::as_str).collect();
-            for candidate in self.find_binaries_per_dir(&names, path_dirs) {
+            for candidate in self.find_binaries_per_dir_with_roots(&names, path_dirs, roots) {
                 let key = lexical(&candidate);
                 if !claimed.insert(key) {
                     continue;
@@ -886,15 +886,25 @@ impl ScanManifest {
     /// semantics collected across directories, so one versioned install
     /// directory contributes one candidate.
     fn find_binaries_per_dir(&self, names: &[&str], dirs: &[PathBuf]) -> Vec<PathBuf> {
-        let home = user_home_from_env();
+        self.find_binaries_per_dir_with_roots(names, dirs, &HostRoots::from_environment())
+    }
+
+    fn find_binaries_per_dir_with_roots(
+        &self,
+        names: &[&str],
+        dirs: &[PathBuf],
+        roots: &HostRoots,
+    ) -> Vec<PathBuf> {
         let mut found = Vec::new();
         for dir in dirs {
             'dir: for name in names {
                 for candidate in binary_candidate_paths(dir, name) {
-                    if self.denied(&candidate, home.as_deref()) {
+                    if self.denied(&candidate, roots.home.as_deref()) {
                         continue;
                     }
-                    if self.automatic_path_is_file(&candidate) {
+                    if !self.symlink_escapes_denied_location(&candidate, roots)
+                        && candidate.is_file()
+                    {
                         found.push(candidate);
                         break 'dir;
                     }
@@ -919,7 +929,7 @@ impl ScanManifest {
             return WrapperVerdict::Keep;
         };
         let target = lexical(&target);
-        if self.denied(&target, user_home_from_env().as_deref()) || !target.is_file() {
+        if self.denied(&target, roots.home.as_deref()) || !target.is_file() {
             return WrapperVerdict::Drop;
         }
         for (index, source) in sources.iter().enumerate() {
@@ -1060,6 +1070,67 @@ fn glob_admission_prefix(path: PathBuf) -> PathBuf {
     prefix
 }
 
+fn shell_words(line: &str) -> Option<Vec<String>> {
+    #[derive(Eq, PartialEq)]
+    enum Quote {
+        None,
+        Single,
+        Double,
+    }
+
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut started = false;
+    let mut quote = Quote::None;
+    let mut chars = line.chars();
+    while let Some(character) = chars.next() {
+        match quote {
+            Quote::None if character.is_whitespace() => {
+                if started {
+                    words.push(std::mem::take(&mut word));
+                    started = false;
+                }
+            }
+            Quote::None if character == '\'' => {
+                quote = Quote::Single;
+                started = true;
+            }
+            Quote::None if character == '"' => {
+                quote = Quote::Double;
+                started = true;
+            }
+            Quote::None if character == '\\' => {
+                word.push(chars.next()?);
+                started = true;
+            }
+            Quote::None => {
+                word.push(character);
+                started = true;
+            }
+            Quote::Single if character == '\'' => quote = Quote::None,
+            Quote::Single => word.push(character),
+            Quote::Double if character == '"' => quote = Quote::None,
+            Quote::Double if character == '\\' => {
+                let escaped = chars.next()?;
+                if matches!(escaped, '"' | '\\' | '$' | '`') {
+                    word.push(escaped);
+                } else {
+                    word.push('\\');
+                    word.push(escaped);
+                }
+            }
+            Quote::Double => word.push(character),
+        }
+    }
+    if quote != Quote::None {
+        return None;
+    }
+    if started {
+        words.push(word);
+    }
+    Some(words)
+}
+
 /// Resolve a discovered launcher to the executable it ultimately runs.
 /// A symlink chain resolves to its final target; a `#!` script resolves to
 /// the absolute target of its final `exec` line (quoted forms and a
@@ -1072,18 +1143,21 @@ fn wrapper_exec_target(path: &Path, roots: &HostRoots) -> Option<PathBuf> {
     }
     let script = bounded_script_text(path)?;
     let target_token = script.lines().rev().find_map(|line| {
-        let mut tokens = line.split_whitespace();
+        let words = shell_words(line)?;
+        let mut index = 0;
         loop {
-            match tokens.next()? {
-                "exec" => break,
+            match words.get(index)?.as_str() {
+                "exec" => {
+                    index += 1;
+                    break;
+                }
                 // Skip environment assignments in front of the exec
                 // (`ELECTRON_RUN_AS_NODE=1 exec …`).
-                token if token.contains('=') => continue,
+                token if token.contains('=') => index += 1,
                 _ => return None,
             }
         }
-        let raw = tokens.next()?;
-        Some(raw.trim_matches('"').trim_matches('\'').to_string())
+        Some(words.get(index)?.clone())
     })?;
     let target = match target_token.strip_prefix("$HOME/") {
         Some(rest) => roots.home.as_ref()?.join(rest),
@@ -1398,6 +1472,27 @@ mod tests {
             program_files_x86: None,
             extra: BTreeMap::from([("portable".to_string(), PathBuf::from("/portable"))]),
         }
+    }
+
+    #[test]
+    fn shell_words_preserve_quoted_and_escaped_spaces() {
+        assert_eq!(
+            shell_words("exec \"/opt/vendor agent/bin\" \"$@\""),
+            Some(vec![
+                "exec".to_string(),
+                "/opt/vendor agent/bin".to_string(),
+                "$@".to_string()
+            ])
+        );
+        assert_eq!(
+            shell_words("ELECTRON_RUN_AS_NODE=1 exec /opt/vendor\\ agent/bin"),
+            Some(vec![
+                "ELECTRON_RUN_AS_NODE=1".to_string(),
+                "exec".to_string(),
+                "/opt/vendor agent/bin".to_string()
+            ])
+        );
+        assert_eq!(shell_words("exec 'unterminated"), None);
     }
 
     fn fixture_manifest() -> ScanManifest {

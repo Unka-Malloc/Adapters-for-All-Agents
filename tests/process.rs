@@ -108,6 +108,10 @@ fn shell(script: &str) -> Command {
     command
 }
 
+fn shell_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\"'\"'"))
+}
+
 #[tokio::test]
 async fn terminate_kills_the_whole_process_tree() {
     let dir = std::env::temp_dir().join(format!("a4aa-test-tree-{}", std::process::id()));
@@ -118,7 +122,7 @@ async fn terminate_kills_the_whole_process_tree() {
     // Spawn a grandchild inside the leader's process group and record its pid.
     let mut command = shell(&format!(
         "sleep 60 & echo $! > {}; exec sleep 60",
-        pidfile.display()
+        shell_quote(&pidfile.display().to_string())
     ));
     let mut child = SupervisedChild::spawn(&mut command, NULL_IO).unwrap();
     assert!(child.pid().is_some());
