@@ -262,7 +262,7 @@ pub const KIRO: Harness = Harness {
     id: "kiro",
     inheritance: super::runtime::Support::Unsupported,
     surface: HookSurface::None,
-    config_path: "IDE trigger hooks unmapped",
+    config_path: "",
     native_status: NativeStatus::NotOffered,
     native_note: "IDE trigger hooks unmapped",
 };

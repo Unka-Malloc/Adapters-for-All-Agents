@@ -19,15 +19,19 @@ re-exported upper layers.
   JSONL decoding and text reads. Each adapter exposes `CONTEXT`/`context()`
   projected from its card's history roots.
 - `a4aa::stats` now owns token-counter shapes, vendor-alias extraction,
-  transcript/live/hosted usage declarations and the SQLite usage schema
-  vocabulary. Each adapter exposes `STATISTICS`/`statistics()` for one-way
-  analytics consumers; A4AA itself has no dependency on analytics crates.
+  transcript/live/hosted usage declarations and the SQLite usage read
+  interface: schema declarations, read-only schema/data query plans and
+  strict record decoding. Transcript declarations distinguish cache-read
+  hits from cache-write/cache-creation counters and preserve an explicitly
+  reported total. Each adapter exposes
+  `STATISTICS`/`statistics()` for one-way analytics consumers; A4AA itself
+  has no dependency on analytics crates.
 - `a4aa-dialects` gains optional name lookup for the raw `context`,
   `hooks` and `statistics` surfaces alongside its existing dialect, card
   and native-table registry.
 - Every retained adapter crate carries raw-surface contract tests tying
-  the three surfaces back to its card and validating structural hook
-  metadata.
+  the three surfaces back to its card, validating structural hook metadata
+  and validating statistics references against the declared context roots.
 
 ## 0.5.2 — 2026-11-16
 

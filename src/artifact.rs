@@ -1,7 +1,7 @@
 pub use crate::context::{HistoryRoot, StoreKind};
 pub use crate::stats::{SqliteUsageSpec, TranscriptUsage, UsageTemporality};
 
-use crate::stats::ReportedTokens;
+use crate::stats::{transcript_token_usage, ReportedTokens};
 use crate::AgentCard;
 use rusqlite::{Connection, MAIN_DB};
 use serde::{Deserialize, Serialize};
@@ -375,7 +375,11 @@ impl Scan {
                 }
                 _ => {}
             }
-            if let Some(t) = card.usage.transcript.and_then(|spec| tokens(spec, &row)) {
+            if let Some(t) = card
+                .usage
+                .transcript
+                .and_then(|spec| transcript_token_usage(spec, &row))
+            {
                 self.page.usage.push(t);
             }
         }
@@ -463,21 +467,4 @@ impl Scan {
         }
         Ok(())
     }
-}
-
-fn tokens(spec: TranscriptUsage, row: &Value) -> Option<ReportedTokens> {
-    let get = |path: &str| path.split('.').try_fold(row, |v, k| v.get(k));
-    if let Some((path, expected)) = spec.record {
-        if get(path)?.as_str() != Some(expected) {
-            return None;
-        }
-    }
-    let data = get(spec.container)?;
-    let counter = |keys: &[&str]| keys.iter().find_map(|key| data.get(key)?.as_u64());
-    Some(ReportedTokens {
-        input: counter(spec.input),
-        output: counter(spec.output),
-        cache_read: counter(spec.cached),
-        cache_write: None,
-    })
 }

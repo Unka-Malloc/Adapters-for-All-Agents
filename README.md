@@ -41,9 +41,10 @@ event table, native status and response-packet shape for its own agent.
 Native token-counter extraction and vendor-shaped usage normalization are
 owned by A4AA's lane primitives. Each adapter crate also publishes a
 `StatisticsSurface` (`STATISTICS`/`statistics()`) describing which live,
-transcript, hosted, and SQLite usage sources exist. A4AA acquires protocol
-records and forwards the reported counters; it does not aggregate charges or
-own a usage ledger.
+transcript, hosted, and SQLite usage sources exist. SQLite declarations
+compile to read-only schema/data query plans with strict record decoding;
+A4AA acquires protocol records and forwards the reported counters, but it
+does not aggregate charges or own a usage ledger.
 
 `a4aa::artifact::ArtifactOps` reads an already-authorized, size-pinned JSONL
 snapshot or a read-only SQLite connection for one exact session. It reports

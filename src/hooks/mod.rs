@@ -458,6 +458,36 @@ pub fn validate_raw_hook_surface(surface: &RawHookSurface) -> Result<(), &'stati
     if surface.native_note.trim().is_empty() {
         return Err("raw hook native note is empty");
     }
+    for (index, event) in surface.native_events.iter().enumerate() {
+        if event.native_name.trim().is_empty() {
+            return Err("raw hook native event name is empty");
+        }
+        if surface.native_events[..index]
+            .iter()
+            .any(|prior| prior.event == event.event)
+        {
+            return Err("raw hook native event table duplicates a semantic event");
+        }
+        if surface.native_events[..index]
+            .iter()
+            .any(|prior| prior.native_name == event.native_name)
+        {
+            return Err("raw hook native event table duplicates a native event name");
+        }
+    }
+    match surface.native_status {
+        HookNativeStatus::NotOffered
+            if surface.surface != HookSurface::None || !surface.native_events.is_empty() =>
+        {
+            return Err("not-offered hook surface must have no storage or event table");
+        }
+        HookNativeStatus::Native | HookNativeStatus::NonNative
+            if surface.surface == HookSurface::None || surface.native_events.is_empty() =>
+        {
+            return Err("offered hook surface requires storage and a native event table");
+        }
+        _ => {}
+    }
     if matches!(
         surface.native_status,
         HookNativeStatus::Native | HookNativeStatus::NonNative
@@ -469,6 +499,82 @@ pub fn validate_raw_hook_surface(surface: &RawHookSurface) -> Result<(), &'stati
         return Err("raw hook response schema is empty");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod raw_surface_validation_tests {
+    use super::*;
+
+    const EVENTS: &[NativeHookEvent] = &[
+        native_hook_event(HookEvent::SessionStart, "SessionStart"),
+        native_hook_event(HookEvent::PreToolUse, "PreToolUse"),
+    ];
+    const STORAGE_EVENTS: &[HookEvent] = &[HookEvent::SessionStart, HookEvent::PreToolUse];
+
+    fn valid() -> RawHookSurface {
+        RawHookSurface {
+            surface: HookSurface::Claude {
+                file: ".agent/settings.json",
+                at: "hooks",
+                events: STORAGE_EVENTS,
+            },
+            config_path: "{home}/.agent/settings.json hooks",
+            native_status: HookNativeStatus::Native,
+            native_note: "native hooks",
+            native_events: EVENTS,
+            response: HookResponseFormat::CLAUDE_JSON,
+        }
+    }
+
+    #[test]
+    fn validation_accepts_a_coherent_surface_and_rejects_empty_or_duplicate_events() {
+        validate_raw_hook_surface(&valid()).unwrap();
+        const EMPTY_NAME: &[NativeHookEvent] = &[native_hook_event(HookEvent::SessionStart, "")];
+        let empty_name = RawHookSurface {
+            native_events: EMPTY_NAME,
+            ..valid()
+        };
+        assert!(validate_raw_hook_surface(&empty_name).is_err());
+
+        const DUPLICATE_EVENTS: &[NativeHookEvent] = &[
+            native_hook_event(HookEvent::SessionStart, "SessionStart"),
+            native_hook_event(HookEvent::SessionStart, "Again"),
+        ];
+        const DUPLICATE_STORAGE: &[HookEvent] = &[HookEvent::SessionStart, HookEvent::SessionStart];
+        let duplicate = RawHookSurface {
+            surface: HookSurface::Claude {
+                file: ".agent/settings.json",
+                at: "hooks",
+                events: DUPLICATE_STORAGE,
+            },
+            native_events: DUPLICATE_EVENTS,
+            ..valid()
+        };
+        assert!(validate_raw_hook_surface(&duplicate).is_err());
+    }
+
+    #[test]
+    fn validation_keeps_offer_status_storage_and_event_table_coherent() {
+        let not_offered = RawHookSurface {
+            surface: HookSurface::None,
+            config_path: "",
+            native_status: HookNativeStatus::NotOffered,
+            native_events: &[],
+            ..valid()
+        };
+        validate_raw_hook_surface(&not_offered).unwrap();
+        let inconsistent = RawHookSurface {
+            native_status: HookNativeStatus::NotOffered,
+            ..valid()
+        };
+        assert!(validate_raw_hook_surface(&inconsistent).is_err());
+        let missing_table = RawHookSurface {
+            native_events: &[],
+            surface: HookSurface::None,
+            ..valid()
+        };
+        assert!(validate_raw_hook_surface(&missing_table).is_err());
+    }
 }
 
 // ----------------------------- plan types ---------------------------------

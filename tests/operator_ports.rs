@@ -119,7 +119,7 @@ fn bounded_artifacts_distinguish_session_edges_from_message_links() {
         read("codex", "x", "s.jsonl", data, b).err(),
         Some(ArtifactError::Identity)
     );
-    let claude = r#"{"type":"assistant","sessionId":"root","parentUuid":"message","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hidden"},{"type":"text","text":"done"}]}}"#;
+    let claude = r#"{"type":"assistant","sessionId":"root","parentUuid":"message","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hidden"},{"type":"text","text":"done"}],"usage":{"input_tokens":3,"cache_read_input_tokens":2,"cache_creation_input_tokens":5,"output_tokens":7}}}"#;
     let p = read(
         "claude",
         "agent-a",
@@ -133,6 +133,10 @@ fn bounded_artifacts_distinguish_session_edges_from_message_links() {
         EdgeEvidence::DelegatedTranscript
     );
     assert_eq!(p.records.len(), 1);
+    assert_eq!(p.usage[0].input, Some(3));
+    assert_eq!(p.usage[0].cache_read, Some(2));
+    assert_eq!(p.usage[0].cache_write, Some(5));
+    assert_eq!(p.usage[0].output, Some(7));
     let factory = concat!(
         r#"{"type":"session_start","id":"s"}"#,
         "\n",

@@ -390,6 +390,7 @@ mod raw_surface_registry_tests {
             a4aa::hooks::validate_raw_hook_surface(&hooks).unwrap();
             assert_eq!(hooks.surface, card.dialect.hooks);
             let statistics = statistics(name).expect("statistics surface registered");
+            a4aa::stats::validate_statistics_surface(&statistics, &context).unwrap();
             assert_eq!(statistics.live, card.usage.live);
             assert_eq!(statistics.transcript, card.usage.transcript);
             assert_eq!(statistics.hosted, card.usage.hosted);

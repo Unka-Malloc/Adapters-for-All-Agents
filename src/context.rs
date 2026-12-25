@@ -29,6 +29,8 @@ pub struct HistoryRoot {
 pub enum StoreKind {
     JsonlFile,
     JsonlDir,
+    /// Either one database file or a directory containing database files
+    /// (`.db`, `.sqlite`, `.sqlite3`) recursively.
     SqliteDb,
     MarkdownFile,
     Directory,
@@ -56,8 +58,10 @@ impl ContextSurface {
         locate_roots_with_roots(self.roots, roots)
     }
 
-    /// Enumerate files under every declared root. Missing stores enumerate
-    /// as empty; unreadable stores keep their error next to their root.
+    /// Enumerate files under every declared root. Directory-shaped SQLite
+    /// stores contribute database files recursively. Missing stores
+    /// enumerate as empty; unreadable stores keep their error next to their
+    /// root.
     pub fn enumerate(
         &self,
         home: &Path,
@@ -101,6 +105,13 @@ pub struct RawContextFile {
     pub root: &'static str,
     pub store: StoreKind,
     pub path: PathBuf,
+}
+
+impl RawContextFile {
+    /// Decode this file through its declared store kind.
+    pub fn read(&self) -> Result<RawContextRead, ContextReadError> {
+        read_raw_file(self)
+    }
 }
 
 /// One non-empty JSONL record and its 1-based line number.
@@ -207,10 +218,7 @@ pub fn enumerate_located_root(
     let root = located.root;
     let base = located.path.clone();
     let mut files = Vec::new();
-    let file_root = matches!(
-        root.store,
-        StoreKind::JsonlFile | StoreKind::SqliteDb | StoreKind::MarkdownFile
-    );
+    let file_root = matches!(root.store, StoreKind::JsonlFile | StoreKind::MarkdownFile);
     if file_root {
         if base.is_file() {
             files.push(RawContextFile {
@@ -218,7 +226,19 @@ pub fn enumerate_located_root(
                 store: root.store,
                 path: base,
             });
+            return Ok(files);
         }
+        return Err(ContextReadError::UnexpectedStoreShape {
+            path: base,
+            store: root.store,
+        });
+    }
+    if root.store == StoreKind::SqliteDb && base.is_file() {
+        files.push(RawContextFile {
+            root: root.kind,
+            store: root.store,
+            path: base,
+        });
         return Ok(files);
     }
     if !base.is_dir() {
@@ -280,8 +300,12 @@ fn included_in_store(path: &Path, store: StoreKind) -> bool {
             .extension()
             .and_then(|extension| extension.to_str())
             .is_some_and(|extension| extension == "jsonl" || extension == "ndjson"),
+        StoreKind::SqliteDb => path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| matches!(extension, "db" | "sqlite" | "sqlite3")),
         StoreKind::Directory | StoreKind::Other => true,
-        StoreKind::JsonlFile | StoreKind::SqliteDb | StoreKind::MarkdownFile => false,
+        StoreKind::JsonlFile | StoreKind::MarkdownFile => false,
     }
 }
 
@@ -341,6 +365,73 @@ mod tests {
         assert_eq!(records.len(), 2);
         assert_eq!(records[0].line, 1);
         assert_eq!(records[1].line, 3);
+    }
+
+    #[test]
+    fn sqlite_roots_accept_a_database_file_or_enumerate_database_files_below_a_directory() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("store");
+        std::fs::create_dir_all(root.join("nested")).unwrap();
+        std::fs::write(root.join("sessions.db"), b"db").unwrap();
+        std::fs::write(root.join("nested/detail.sqlite3"), b"db").unwrap();
+        std::fs::write(root.join("ignored.json"), b"{}").unwrap();
+        let surface = ContextSurface {
+            roots: &[HistoryRoot {
+                path: "{home}/store",
+                kind: "sqlite-fixture",
+                store: StoreKind::SqliteDb,
+            }],
+        };
+        let files = surface.enumerate(directory.path())[0]
+            .1
+            .as_ref()
+            .unwrap()
+            .clone();
+        assert_eq!(files.len(), 2);
+        assert!(files.iter().any(|file| file.path.ends_with("sessions.db")));
+        assert!(files
+            .iter()
+            .any(|file| file.path.ends_with("detail.sqlite3")));
+        assert!(files
+            .iter()
+            .all(|file| file.read().unwrap() == RawContextRead::Opaque));
+
+        let file_root = directory.path().join("single.db");
+        std::fs::write(&file_root, b"db").unwrap();
+        let files = enumerate_root(
+            HistoryRoot {
+                path: "{home}/single.db",
+                kind: "sqlite-file-fixture",
+                store: StoreKind::SqliteDb,
+            },
+            directory.path(),
+        )
+        .unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, file_root);
+    }
+
+    #[test]
+    fn file_roots_report_a_directory_shape_instead_of_reading_as_empty() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("history.jsonl");
+        std::fs::create_dir(&root).unwrap();
+        let error = enumerate_root(
+            HistoryRoot {
+                path: "{home}/history.jsonl",
+                kind: "jsonl-file-fixture",
+                store: StoreKind::JsonlFile,
+            },
+            directory.path(),
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            ContextReadError::UnexpectedStoreShape {
+                store: StoreKind::JsonlFile,
+                ..
+            }
+        ));
     }
 
     #[test]

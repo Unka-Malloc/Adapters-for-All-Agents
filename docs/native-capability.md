@@ -100,7 +100,7 @@ Primary lane on each card (capability-ordered, plugin surfaces dropped):
 | hermes | 2026-10-21 | unsupported | `McpSurface::None` | `{home}/.hermes/config.yaml` | — | — | — |
 | kilocode | 2026-10-21 | config-key | `.config/kilo/kilo.json mcp` | `{home}/.config/kilo/kilo.json` | `{home}/.config/kilo/plugin/a4aa.js` (native plugin dir) | OpenCode per-tool object inexpressible | `kilo models` |
 | kimicode | 2026-10-21 | protocol | ACP mcp http/sse | `{home}/.kimi-code/config.toml` | — | distinct flags, not a selector | — |
-| kiro | 2026-10-21 | config-key | `.kiro/settings/mcp.json mcpServers` | `{home}/.kiro` | IDE trigger hooks unmapped | — | `kiro-cli-chat chat --list-models` |
+| kiro | 2026-10-21 | config-key | `.kiro/settings/mcp.json mcpServers` | `{home}/.kiro` | — | — | `kiro-cli-chat chat --list-models` |
 | openclaw | 2026-10-21 | unsupported | `McpSurface::None` | `{home}/.openclaw` | — | — | `openclaw models` |
 | opencode | 2026-10-21 | config-key | `.config/opencode/opencode.json mcp` | `{home}/.config/opencode/opencode.jsonc` | `{home}/.config/opencode/plugins/a4aa.js` | — | serve / ACP |
 | pi | 2026-10-21 | unsupported | `McpSurface::None` | `{home}/.pi/agent/settings.json` | `{home}/.pi/agent/extensions/*.ts` | — | `get_available_models` |

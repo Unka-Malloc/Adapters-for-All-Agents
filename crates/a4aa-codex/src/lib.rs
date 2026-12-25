@@ -339,6 +339,7 @@ pub const AGENT: AgentCard = AgentCard {
             container: "payload.info.last_token_usage",
             input: &["input_tokens"],
             cached: &["cached_input_tokens"],
+            cached_write: &[],
             output: &["output_tokens"],
             total: &[],
             temporality: UsageTemporality::Delta,
@@ -549,6 +550,7 @@ mod raw_surface_contract_tests {
             assert!(!path.contains('{'), "unexpanded root token in {path}");
         }
         a4aa::hooks::validate_raw_hook_surface(&hooks()).unwrap();
+        a4aa::stats::validate_statistics_surface(&statistics(), &context()).unwrap();
         assert_eq!(statistics().live, AGENT.usage.live);
         assert_eq!(statistics().transcript, AGENT.usage.transcript);
         assert_eq!(statistics().hosted, AGENT.usage.hosted);
