@@ -145,8 +145,8 @@ async fn cli_probe(command: CommandSpec, cwd: &Path, deadline: Instant) -> Optio
 }
 
 async fn session_probe(spec: AgentSpec, method: &str, cwd: &Path) -> Option<Value> {
-    if !matches!(spec.lane, LaneSpec::Rpc(_))
-        && !(matches!(spec.lane, LaneSpec::Acp { .. }) && method == "session/new")
+    if !(matches!(spec.lane, LaneSpec::Rpc(_))
+        || (matches!(spec.lane, LaneSpec::Acp { .. }) && method == "session/new"))
     {
         return None;
     }
