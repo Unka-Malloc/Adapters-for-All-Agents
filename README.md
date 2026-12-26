@@ -179,7 +179,7 @@ fail closed to `cancelled`. The full method table is
 ## Verify
 
 ```sh
-scripts/verify.sh   # fmt + clippy + cargo test --all-targets
+scripts/verify.sh   # fmt + clippy + internal sibling dependency gate + cargo test --all-targets
 ```
 
 The workspace is self-contained with respect to sibling agent-platform repositories: adapter crates depend only on `a4aa`, raw context/hook/statistics primitives live in the base crate, and consumers such as hook engines, context operators or analytics read those surfaces one-way rather than being depended on.

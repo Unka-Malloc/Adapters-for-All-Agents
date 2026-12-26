@@ -32,6 +32,10 @@ re-exported upper layers.
 - Every retained adapter crate carries raw-surface contract tests tying
   the three surfaces back to its card, validating structural hook metadata
   and validating statistics references against the declared context roots.
+- The workspace verification gate now rejects a reintroduced normal-edge
+  dependency on `ahe`, `acop`, Metera, Orditela or their usage-detector
+  crates, keeping the one-way base/consumer direction executable rather
+  than documented only.
 
 ## 0.5.2 — 2026-11-16
 

@@ -66,7 +66,8 @@ policy is confined to the inert allowlist plus resolved literals.
 
 ## Verify
 
-`scripts/verify.sh` — fmt + clippy + tests across the workspace.
+`scripts/verify.sh` — fmt + clippy + the internal-sibling dependency gate +
+tests across the workspace.
 
 The workspace is self-contained with respect to sibling agent-platform
 repositories: adapter crates depend only on `a4aa`, while raw context, hook,
